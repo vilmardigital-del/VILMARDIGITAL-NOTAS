@@ -150,7 +150,7 @@ const awaitOfflineSafe = async (promise: Promise<any>) => {
 
 const CATEGORIES_MISSA: Category[] = [
   'Entrada',
-  'Perdão',
+  'Ato penitência',
   'Glória',
   'Salmos',
   'Aleluia',
@@ -785,6 +785,7 @@ const PasswordView = ({ onUnlock, accessUsers, massaPhotos }: { onUnlock: (role:
 const getCategoryIcon = (category: Category, className: string = "w-6 h-6") => {
   switch (category) {
     case 'Entrada': return <Church className={className} />;
+    case 'Ato penitência':
     case 'Perdão': return <HandHeart className={className} />;
     case 'Glória': return <Sun className={className} />;
     case 'Santo': return <Crown className={className} />;

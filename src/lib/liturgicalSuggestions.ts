@@ -29,7 +29,7 @@ export const MASS_MOMENTS: MassMomentMeta[] = [
     key: 'ato_penitencial',
     label: 'Ato Penitencial',
     shortLabel: 'Ato Penitencial',
-    appCategory: 'Perdão',
+    appCategory: 'Ato penitência',
     description: 'Súplica de perdão e misericórdia antes do Glória'
   },
   {
@@ -437,6 +437,8 @@ const scoreSongForContext = (song: Song, moment: MassMomentMeta, ctx: Liturgical
 
   if (song.category === moment.appCategory) {
     score += 100;
+  } else if (moment.key === 'ato_penitencial' && song.category === 'Perdão') {
+    score += 85;
   } else if (ctx.isMarian && song.category === 'Mariana' && ['entrada', 'ofertorio', 'comunhao', 'final'].includes(moment.key)) {
     score += 75;
   } else if (ctx.isSpirit && song.category === 'Espírito Santo' && ['entrada', 'ofertorio', 'comunhao', 'final'].includes(moment.key)) {
@@ -493,7 +495,10 @@ const findMatchedSongInLibrary = (suggestionTitle: string, songs: Song[], prefer
   if (!cleanTarget || cleanTarget.length < 4) return undefined;
 
   const exactInCat = songs.find(
-    (s) => s.category === preferredCategory && normalizeTextForMatch(s.title) === cleanTarget
+    (s) =>
+      (s.category === preferredCategory ||
+        (preferredCategory === 'Ato penitência' && s.category === 'Perdão')) &&
+      normalizeTextForMatch(s.title) === cleanTarget
   );
   if (exactInCat) return exactInCat;
 

@@ -100,7 +100,7 @@ import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhot
 import { getSantoDoDia, getReflexaoEspiritual } from './santos_db';
 import heic2any from 'heic2any';
 import ourLadyImg from './assets/images/our_lady_icon_1784928887101.jpg';
-import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { HiddenTutorialPage } from './components/HiddenTutorialPage';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
@@ -772,7 +772,7 @@ const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onU
             Acessar Sistema
           </motion.button>
 
-          <div className="pt-2 border-t border-emerald-100/80">
+          <div className="pt-2 border-t border-emerald-100/80 space-y-2">
             <button
               type="button"
               onClick={onOpenGuide}
@@ -781,12 +781,21 @@ const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onU
               <BookOpen className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
               <span>Como usar o aplicativo · Guia em Fotos e Vídeos</span>
             </button>
+
+            <a
+              href="https://drive.google.com/file/d/19966XOOqeA2lm9RsXrfVyFgc6rCeq-O1/view?usp=drivesdk"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold text-xs uppercase tracking-wider transition-colors shadow-sm shadow-emerald-700/20 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>Baixar Aplicativo</span>
+            </a>
           </div>
         </form>
       </motion.div>
  
       <div className="flex flex-col items-center gap-2 text-zinc-500 text-[10px] font-bold select-none mt-auto mb-1 shrink-0">
-        <PWAInstallButton compact />
         <div>© 2026 catoliCifras • Versão 2.4</div>
       </div>
     </div>
@@ -4793,10 +4802,9 @@ export default function App() {
             <div className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-orange-300 to-orange-500 opacity-60" />
           </div>
 
-          {/* Right section: PWA Install + Logout */}
+          {/* Right section: Offline Indicator + Logout */}
           <div className="flex-1 flex items-center justify-end gap-1.5">
             <OfflineIndicator />
-            <PWAInstallButton compact />
             <button 
               onClick={handleLogout}
               className="p-1.5 -mr-1 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded-full transition-all"

@@ -91,15 +91,17 @@ import {
   Video,
   Save,
   Volume2,
-  VolumeX
+  VolumeX,
+  BookOpen
 } from 'lucide-react';
 import { motion, AnimatePresence, useDragControls } from 'motion/react';
 import { db, auth, storage } from './lib/firebase';
-import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS } from './types';
+import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia } from './types';
 import { getSantoDoDia, getReflexaoEspiritual } from './santos_db';
 import heic2any from 'heic2any';
 import ourLadyImg from './assets/images/our_lady_icon_1784928887101.jpg';
 import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton';
+import { HiddenTutorialPage } from './components/HiddenTutorialPage';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   SongTiming,
@@ -483,7 +485,7 @@ const Logo = ({ className = "w-10 h-10" }: { className?: string }) => (
   </div>
 );
 
-const PasswordView = ({ onUnlock, accessUsers, massaPhotos }: { onUnlock: (role: 'admin' | 'viewer', identifier: string, id?: string, isMaster?: boolean) => void, accessUsers: AccessUser[], massaPhotos: MassaPhoto[] }) => {
+const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onUnlock: (role: 'admin' | 'viewer', identifier: string, id?: string, isMaster?: boolean) => void, onOpenGuide: () => void, accessUsers: AccessUser[], massaPhotos: MassaPhoto[] }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(false);
@@ -568,7 +570,7 @@ const PasswordView = ({ onUnlock, accessUsers, massaPhotos }: { onUnlock: (role:
   };
 
   return (
-    <div className="h-screen max-h-screen flex flex-col items-center justify-start gap-y-2.5 sm:gap-y-3.5 bg-emerald-50/20 px-4 text-center select-none overflow-hidden relative pt-3 sm:pt-4 md:pt-5 pb-2">
+    <div className="min-h-screen flex flex-col items-center justify-start gap-y-2.5 sm:gap-y-3.5 bg-emerald-50/20 px-4 text-center select-none overflow-y-auto relative pt-3 sm:pt-4 md:pt-5 pb-3">
       {/* Background decoration */}
       <div className="absolute -top-20 -right-20 w-85 h-85 bg-emerald-200/30 blur-[120px] rounded-full pointer-events-none" />
       <div className="absolute -bottom-20 -left-20 w-85 h-85 bg-emerald-200/30 blur-[120px] rounded-full pointer-events-none" />
@@ -769,8 +771,17 @@ const PasswordView = ({ onUnlock, accessUsers, massaPhotos }: { onUnlock: (role:
           >
             Acessar Sistema
           </motion.button>
- 
 
+          <div className="pt-2 border-t border-emerald-100/80">
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="w-full py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 text-emerald-900 font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>Como usar o aplicativo · Guia em Fotos e Vídeos</span>
+            </button>
+          </div>
         </form>
       </motion.div>
  
@@ -2743,6 +2754,48 @@ export default function App() {
     return saved;
   });
 
+  const [tutorialMedia, setTutorialMedia] = useState<TutorialMedia[]>(() =>
+    readOfflineCache<TutorialMedia[]>('offline_cache_tutorial_media', [])
+  );
+
+  const [showHiddenGuide, setShowHiddenGuide] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return window.location.hash === '#como-usar' || params.get('guia') === 'como-usar';
+  });
+
+  useEffect(() => {
+    const syncGuideFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (window.location.hash === '#como-usar' || params.get('guia') === 'como-usar') {
+        setShowHiddenGuide(true);
+      }
+    };
+    window.addEventListener('hashchange', syncGuideFromUrl);
+    return () => window.removeEventListener('hashchange', syncGuideFromUrl);
+  }, []);
+
+  const openHiddenGuide = useCallback(() => {
+    setShowHiddenGuide(true);
+    try {
+      window.history.replaceState(null, '', '#como-usar');
+    } catch {
+      // ignore history errors
+    }
+  }, []);
+
+  const closeHiddenGuide = useCallback(() => {
+    setShowHiddenGuide(false);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('guia');
+      url.hash = '';
+      window.history.replaceState(null, '', url.pathname + url.search);
+    } catch {
+      // ignore history errors
+    }
+  }, []);
+
   // Prevenção de recarregamento acidental (F5, atalhos de reload e pull-to-refresh)
   const [reloadNotice, setReloadNotice] = useState<boolean>(false);
   const reloadNoticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3608,6 +3661,35 @@ export default function App() {
       console.error("Video lessons listener error:", error);
     });
 
+    const tutorialMediaQuery = query(
+      collection(db, 'tutorial_media')
+    );
+
+    const unsubTutorialMedia = onSnapshot(tutorialMediaQuery, (snapshot) => {
+      const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as TutorialMedia[];
+      const sortedDocs = [...docs].sort((a, b) => {
+        const getTime = (item: TutorialMedia) => {
+          if (!item.createdAt) return 0;
+          if (typeof item.createdAt.toMillis === 'function') return item.createdAt.toMillis();
+          if (item.createdAt.seconds !== undefined) {
+            return item.createdAt.seconds * 1000 + ((item.createdAt.nanoseconds || 0) / 1000000);
+          }
+          if (item.createdAt instanceof Date) return item.createdAt.getTime();
+          if (typeof item.createdAt === 'number') return item.createdAt;
+          if (typeof item.createdAt === 'string') {
+            const parsed = Date.parse(item.createdAt);
+            return isNaN(parsed) ? 0 : parsed;
+          }
+          return 0;
+        };
+        return getTime(b) - getTime(a);
+      });
+      setTutorialMedia(sortedDocs);
+      writeOfflineCache('offline_cache_tutorial_media', sortedDocs);
+    }, (error) => {
+      console.error("Tutorial media listener error:", error);
+    });
+
     return () => {
       unsubSongs();
       unsubPlaylists();
@@ -3615,6 +3697,7 @@ export default function App() {
       unsubUsers();
       unsubPhotos();
       unsubVideoLessons();
+      unsubTutorialMedia();
       clearTimeout(timeout);
     };
   }, []);
@@ -4525,6 +4608,22 @@ export default function App() {
     </aside>
   ) : null;
 
+  if (showHiddenGuide) {
+    return (
+      <>
+        {reloadNoticeBanner}
+        <OfflineIndicator />
+        <HiddenTutorialPage
+          onBackToLogin={closeHiddenGuide}
+          tutorialMedia={tutorialMedia}
+          accessUsers={accessUsers}
+          initialAdminUnlocked={userRole === 'admin'}
+          initialAdminIdentifier={userIdentifier}
+        />
+      </>
+    );
+  }
+
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-orange-50">
       {reloadNoticeBanner}
@@ -4540,6 +4639,7 @@ export default function App() {
         <PasswordView 
           accessUsers={accessUsers}
           massaPhotos={massaPhotos}
+          onOpenGuide={openHiddenGuide}
           onUnlock={async (role, identifier, id, isMaster = false) => {
             const newSession = Math.random().toString(36).substring(2) + Date.now().toString(36);
             

@@ -126,3 +126,20 @@ export interface VideoLesson {
   createdAt: any;
   updatedAt?: any;
 }
+
+export type TutorialTopic = 'geral' | 'playlist' | 'sincronizar' | 'sugestoes';
+
+export type TutorialMediaType = 'photo' | 'video';
+
+export interface TutorialMedia {
+  id: string;
+  title: string;
+  topic: TutorialTopic;
+  mediaType: TutorialMediaType;
+  url: string;
+  youtubeId?: string | null;
+  description?: string | null;
+  ownerId?: string | null;
+  createdAt?: any;
+}
+

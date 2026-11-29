@@ -200,6 +200,22 @@
         }
       },
       "required": ["title", "youtubeUrl", "youtubeId", "category", "ownerId"]
+    },
+    "TutorialMedia": {
+      "title": "TutorialMedia",
+      "description": "Tutorial photos or videos published on the hidden guide page.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "topic": { "type": "string", "enum": ["geral", "playlist", "sincronizar", "sugestoes"] },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "url": { "type": "string" },
+        "youtubeId": { "type": "string" },
+        "description": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "topic", "mediaType", "url"]
     }
   },
   "firestore": {
@@ -230,6 +246,10 @@
     "/video_lessons/{lessonId}": {
       "schema": "VideoLesson",
       "description": "Collection of YouTube guitar and music video lessons saved by the master profile."
+    },
+    "/tutorial_media/{mediaId}": {
+      "schema": "TutorialMedia",
+      "description": "Collection of tutorial photos and videos displayed on the hidden usage guide page."
     }
   }
 }

@@ -103,6 +103,7 @@ import ourLadyImg from './assets/images/our_lady_icon_1784928887101.jpg';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { HiddenTutorialPage } from './components/HiddenTutorialPage';
 import { ATO_PENITENCIA_SONGS } from './lib/atoPenitenciaSongs';
+import { LOUVOR_SONGS } from './lib/louvorSongs';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   SongTiming,
@@ -3551,6 +3552,7 @@ export default function App() {
     );
 
     let atoPenitenciaSeedStarted = false;
+    let louvorSeedStarted = false;
     const migratedNovoMissalIds = new Set<string>();
     const normalizeSongTitle = (t: string) =>
       t
@@ -3635,6 +3637,57 @@ export default function App() {
           } catch (seedErr) {
             console.error('Erro ao adicionar cifras de Ato penitência:', seedErr);
             atoPenitenciaSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !louvorSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('louvor_seeded_v1') !== 'done'
+      ) {
+        louvorSeedStarted = true;
+        (async () => {
+          try {
+            for (const seed of LOUVOR_SONGS) {
+              const targetNorm = normalizeSongTitle(seed.title);
+              const existing = docs.find(
+                (s) =>
+                  s.id === seed.docId ||
+                  (normalizeSongTitle(s.title) === targetNorm && s.category === 'Louvor')
+              );
+
+              if (!existing) {
+                await setDoc(
+                  doc(db, 'songs', seed.docId),
+                  {
+                    title: seed.title,
+                    artist: seed.artist,
+                    content: seed.content,
+                    category: seed.category,
+                    youtubeUrl: seed.youtubeUrl,
+                    lineHeight: 1.5,
+                    letterSpacing: 0,
+                    textAlign: 'left',
+                    ownerId: 'Vilmardigital',
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                  },
+                  { merge: true }
+                );
+              } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                await updateDoc(doc(db, 'songs', existing.id), {
+                  youtubeUrl: seed.youtubeUrl,
+                  updatedAt: serverTimestamp()
+                });
+              }
+            }
+            localStorage.setItem('louvor_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras de Louvor:', seedErr);
+            louvorSeedStarted = false;
           }
         })();
       }

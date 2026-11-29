@@ -42,6 +42,7 @@ export interface Song {
   createdAt: any;
   updatedAt: any;
   timings?: Array<{ id: number; startTime: number; endTime: number }>;
+  timingsByOwner?: Record<string, Array<{ id: number; startTime: number; endTime: number }>>;
 }
 
 export interface Playlist {

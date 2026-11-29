@@ -38,6 +38,10 @@
           },
           "description": "Sincronia de tempo em segundos para cada linha de letra da música."
         },
+        "timingsByOwner": {
+          "type": "object",
+          "description": "Mapa de sincronias por identificador de administrador/grupo (ownerKey -> array de tempos)."
+        },
         "ownerId": {
           "type": "string",
           "description": "The user ID of the owner."

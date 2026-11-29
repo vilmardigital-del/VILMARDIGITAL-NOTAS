@@ -102,6 +102,7 @@ import heic2any from 'heic2any';
 import ourLadyImg from './assets/images/our_lady_icon_1784928887101.jpg';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { HiddenTutorialPage } from './components/HiddenTutorialPage';
+import { ATO_PENITENCIA_SONGS } from './lib/atoPenitenciaSongs';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   SongTiming,
@@ -951,16 +952,18 @@ const isChordLine = (line: string) => {
   return chordsCount / wordsCount >= 0.4;
 };
 
-const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, onTimingsSaved, userRole, isMasterAdmin }: { 
+const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, onTimingsSaved, userRole, isMasterAdmin, syncGroupKey = 'master', syncOwnerName = null }: { 
   song: Song, 
   onClose: () => void,
   onPrev?: () => void,
   onNext?: () => void,
   initialTranspose?: number,
   onTransposeChange?: (val: number) => void,
-  onTimingsSaved?: (songId: string, timings: SongTiming[]) => void,
+  onTimingsSaved?: (songId: string, timings: SongTiming[], ownerKey: string) => void,
   userRole?: 'admin' | 'viewer' | null,
-  isMasterAdmin?: boolean
+  isMasterAdmin?: boolean,
+  syncGroupKey?: string,
+  syncOwnerName?: string | null
 }) => {
   const isOnline = useOnlineStatus();
   const [showPlayer, setShowPlayer] = useState(false);
@@ -1123,7 +1126,33 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     return indices;
   }, [displayLines]);
 
-  const [savedTimings, setSavedTimings] = useState<SongTiming[]>(() => song?.timings || []);
+  const activeOwnerKey = syncGroupKey || 'master';
+
+  const getScopedSongTimings = useCallback(
+    (targetSong: Song | null | undefined): SongTiming[] => {
+      if (!targetSong) return [];
+      const map = targetSong.timingsByOwner;
+      if (map && typeof map === 'object' && Array.isArray(map[activeOwnerKey])) {
+        return map[activeOwnerKey];
+      }
+      // Compatibilidade com marcações antigas antes da separação por administrador:
+      if (activeOwnerKey === 'master' && Array.isArray(targetSong.timings)) {
+        return targetSong.timings;
+      }
+      if (
+        syncOwnerName &&
+        targetSong.ownerId &&
+        targetSong.ownerId.toLowerCase() === syncOwnerName.toLowerCase() &&
+        Array.isArray(targetSong.timings)
+      ) {
+        return targetSong.timings;
+      }
+      return [];
+    },
+    [activeOwnerKey, syncOwnerName]
+  );
+
+  const [savedTimings, setSavedTimings] = useState<SongTiming[]>(() => getScopedSongTimings(song));
   const [isSyncMode, setIsSyncMode] = useState(false);
   const [draftTimings, setDraftTimings] = useState<SongTiming[]>([]);
   const [lastMarkedLineId, setLastMarkedLineId] = useState<number | null>(null);
@@ -1193,10 +1222,10 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     };
   }, [clearCountdownTimers]);
 
-  // Resetar estados de karaokê ao trocar de música
+  // Resetar estados de karaokê ao trocar de música ou mudar grupo de sincronização
   useEffect(() => {
     clearCountdownTimers();
-    setSavedTimings(Array.isArray(song?.timings) ? song.timings : []);
+    setSavedTimings(getScopedSongTimings(song));
     setIsSyncMode(false);
     setDraftTimings([]);
     setLastMarkedLineId(null);
@@ -1205,13 +1234,13 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     localClockRunningRef.current = false;
     localClockBaseTimeRef.current = 0;
     setSyncNotice(null);
-  }, [song?.id, clearCountdownTimers]);
+  }, [song?.id, activeOwnerKey, clearCountdownTimers]);
 
   useEffect(() => {
-    if (!isSyncMode && Array.isArray(song?.timings)) {
-      setSavedTimings(song.timings);
+    if (!isSyncMode) {
+      setSavedTimings(getScopedSongTimings(song));
     }
-  }, [song?.timings, isSyncMode]);
+  }, [song, getScopedSongTimings, isSyncMode]);
 
   const startLocalClock = useCallback((fromTime?: number) => {
     const base = typeof fromTime === 'number' ? fromTime : currentTimeRef.current;
@@ -1613,14 +1642,18 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     setSavingTimings(true);
     setSyncNotice(null);
     try {
+      const updatePayload: Record<string, any> = {
+        [`timingsByOwner.${activeOwnerKey}`]: sorted,
+        updatedAt: serverTimestamp()
+      };
+      if (activeOwnerKey === 'master') {
+        updatePayload.timings = sorted;
+      }
       await awaitOfflineSafe(
-        updateDoc(doc(db, 'songs', song.id), {
-          timings: sorted,
-          updatedAt: serverTimestamp()
-        })
+        updateDoc(doc(db, 'songs', song.id), updatePayload)
       );
       setSavedTimings(sorted);
-      onTimingsSaved?.(song.id, sorted);
+      onTimingsSaved?.(song.id, sorted, activeOwnerKey);
       setIsSyncMode(false);
       pauseLocalClock();
       resetLocalClock(0);
@@ -2028,16 +2061,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   <span>{localClockRunningRef.current ? 'Pausar Tempo' : 'Iniciar Tempo'}</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                disabled={nextUnmarkedLineId === null}
-                onClick={() => markPhrase()}
-                className="min-h-[44px] px-4 py-2 flex items-center gap-2 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:bg-gray-300 disabled:text-gray-500 text-white font-extrabold text-xs sm:text-sm shadow-sm active:scale-95 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <Clock className="w-4 h-4" />
-                <span>{allPhrasesMarked ? 'Todas Marcadas' : 'Marcar Próxima Frase'}</span>
-              </button>
 
               <button
                 type="button"
@@ -3527,12 +3550,94 @@ export default function App() {
       orderBy('createdAt', 'desc')
     );
 
+    let atoPenitenciaSeedStarted = false;
+    const migratedNovoMissalIds = new Set<string>();
+    const normalizeSongTitle = (t: string) =>
+      t
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
     const unsubSongs = onSnapshot(songsQuery, (snapshot) => {
       const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Song[];
       setSongs(docs);
       writeOfflineCache('offline_cache_songs', docs);
       setLoading(false);
       clearTimeout(timeout);
+
+      if (!snapshot.metadata.fromCache && typeof navigator !== 'undefined' && navigator.onLine) {
+        const toMoveNovoMissal = docs.filter((s) => {
+          if (s.category !== 'Perdão' || migratedNovoMissalIds.has(s.id)) return false;
+          const norm = normalizeSongTitle(s.title);
+          return norm === 'confesso a deus novo missal' || (norm.includes('confesso a deus') && norm.includes('novo missal'));
+        });
+        if (toMoveNovoMissal.length > 0) {
+          toMoveNovoMissal.forEach((s) => {
+            migratedNovoMissalIds.add(s.id);
+            updateDoc(doc(db, 'songs', s.id), {
+              category: 'Ato penitência',
+              updatedAt: serverTimestamp()
+            }).catch((err) => {
+              console.error('Erro ao mover Confesso a Deus (novo Missal) para Ato penitência:', err);
+              migratedNovoMissalIds.delete(s.id);
+            });
+          });
+        }
+      }
+
+      if (
+        !atoPenitenciaSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('ato_penitencia_seeded_v1') !== 'done'
+      ) {
+        atoPenitenciaSeedStarted = true;
+        (async () => {
+          try {
+            for (const seed of ATO_PENITENCIA_SONGS) {
+              const targetNorm = normalizeSongTitle(seed.title);
+              const existing = docs.find(
+                (s) =>
+                  s.id === seed.docId ||
+                  (normalizeSongTitle(s.title) === targetNorm && s.category === 'Ato penitência')
+              );
+
+              if (!existing) {
+                await setDoc(
+                  doc(db, 'songs', seed.docId),
+                  {
+                    title: seed.title,
+                    artist: seed.artist,
+                    content: seed.content,
+                    category: seed.category,
+                    youtubeUrl: seed.youtubeUrl,
+                    lineHeight: 1.5,
+                    letterSpacing: 0,
+                    textAlign: 'left',
+                    ownerId: 'Vilmardigital',
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                  },
+                  { merge: true }
+                );
+              } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                await updateDoc(doc(db, 'songs', existing.id), {
+                  youtubeUrl: seed.youtubeUrl,
+                  updatedAt: serverTimestamp()
+                });
+              }
+            }
+            localStorage.setItem('ato_penitencia_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras de Ato penitência:', seedErr);
+            atoPenitenciaSeedStarted = false;
+          }
+        })();
+      }
     }, (error) => {
       console.error("Songs listener error:", error);
       setLoading(false);
@@ -4686,6 +4791,47 @@ export default function App() {
   }
 
   const currentUserDoc = accessUsers.find(u => u.name === userIdentifier || u.id === userId);
+
+  const sanitizeSyncKey = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const { syncGroupKey, syncOwnerName } = (() => {
+    if (userRole === 'admin') {
+      if (isMasterAdmin || userIdentifier?.toLowerCase() === 'vilmardigital') {
+        return { syncGroupKey: 'master', syncOwnerName: userIdentifier || 'Vilmardigital' };
+      }
+      const adminDoc = accessUsers.find(
+        u => u.id === userId || u.name.toLowerCase() === (userIdentifier || '').toLowerCase()
+      );
+      const key = sanitizeSyncKey(adminDoc?.id || userId || `admin_${(userIdentifier || 'default').toLowerCase()}`);
+      return { syncGroupKey: key, syncOwnerName: userIdentifier || adminDoc?.name || null };
+    }
+
+    if (userRole === 'viewer') {
+      if (!currentUserDoc || userIdentifier === 'Público' || userIdentifier === 'Usuário Padrão') {
+        return { syncGroupKey: 'master', syncOwnerName: 'Vilmardigital' };
+      }
+      const creatorId = currentUserDoc.createdBy;
+      const creatorName = currentUserDoc.creatorName;
+      if (
+        !creatorId ||
+        creatorId === 'master' ||
+        creatorName?.toLowerCase() === 'vilmardigital' ||
+        creatorName?.toLowerCase() === 'master'
+      ) {
+        return { syncGroupKey: 'master', syncOwnerName: creatorName || 'Vilmardigital' };
+      }
+      const creatorDoc = accessUsers.find(
+        u => u.id === creatorId || (creatorName && u.name.toLowerCase() === creatorName.toLowerCase())
+      );
+      if (creatorDoc?.role === 'master') {
+        return { syncGroupKey: 'master', syncOwnerName: creatorDoc.name || creatorName || 'Vilmardigital' };
+      }
+      const key = sanitizeSyncKey(creatorDoc?.id || creatorId || `admin_${(creatorName || 'master').toLowerCase()}`);
+      return { syncGroupKey: key, syncOwnerName: creatorName || creatorDoc?.name || null };
+    }
+
+    return { syncGroupKey: 'master', syncOwnerName: null };
+  })();
 
   const filteredSongs = songs
     .filter(s => {
@@ -7574,7 +7720,7 @@ export default function App() {
           className={`flex flex-col items-center justify-center gap-0.5 flex-1 py-0.5 px-0.5 transition-colors ${activeTab === 'liturgia' ? 'text-white' : 'text-orange-200'}`}
         >
           <Church className="w-4.5 h-4.5 shrink-0" />
-          <span className="text-[7px] sm:text-[8px] font-extrabold uppercase tracking-tight leading-[1.02] text-center">Liturgia sugestão de música</span>
+          <span className="text-[7.5px] sm:text-[8px] font-extrabold uppercase tracking-tight leading-[1.05] text-center">Liturgia e Sugestões</span>
         </button>
 
         <button 
@@ -8046,14 +8192,24 @@ export default function App() {
       <AnimatePresence>
         {viewingSong && (
           <FullScreenSong 
-            song={viewingSong} 
+            song={songs.find(s => s.id === viewingSong.id) || viewingSong} 
             onClose={() => setViewingSong(null)} 
             userRole={userRole}
             isMasterAdmin={isMasterAdmin}
+            syncGroupKey={syncGroupKey}
+            syncOwnerName={syncOwnerName}
             initialTranspose={viewMode === 'view-playlist' && selectedPlaylist ? (selectedPlaylist.transpositions?.[viewingSong.id] || 0) : 0}
             onTransposeChange={(val) => handleTransposeChange(viewingSong.id, val)}
-            onTimingsSaved={(songId, timings) => {
-              setViewingSong((prev) => (prev && prev.id === songId ? { ...prev, timings } : prev));
+            onTimingsSaved={(songId, timings, ownerKey) => {
+              setViewingSong((prev) => {
+                if (!prev || prev.id !== songId) return prev;
+                const nextMap = { ...(prev.timingsByOwner || {}), [ownerKey]: timings };
+                return {
+                  ...prev,
+                  timingsByOwner: nextMap,
+                  ...(ownerKey === 'master' ? { timings } : {})
+                };
+              });
             }}
             onPrev={currentPlaylistSongIndex > 0 && viewMode === 'view-playlist' ? () => {
               const prevIndex = currentPlaylistSongIndex - 1;

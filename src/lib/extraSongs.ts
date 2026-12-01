@@ -1,0 +1,254 @@
+import { SeedSongDefinition } from './atoPenitenciaSongs';
+
+const IMACULADA_MARIA_DE_DEUS_CONTENT = `[Intro] G  D7  G  D7
+
+[Refrão]
+        G    G7          C     Am
+Imaculada, Maria de Deus,
+          D         D7               G    D7
+Coração pobre, acolhendo Jesus.
+        G    G7          C     Am
+Imaculada, Maria do povo,
+          D         D7                   G
+Mãe dos aflitos que estão junto à cruz!
+
+         G7                              C
+1. Um coração que era sim para a vida,
+                   D7                                   G
+Um coração que era sim para o irmão.
+                   C                  D7           G
+Um coração que era sim para Deus:
+  E7           Am            D7                 G    D7
+Reino de Deus renovando este chão.
+
+[Refrão]
+        G    G7          C     Am
+Imaculada, Maria de Deus,
+          D         D7               G    D7
+Coração pobre, acolhendo Jesus.
+        G    G7          C     Am
+Imaculada, Maria do povo,
+          D         D7                   G
+Mãe dos aflitos que estão junto à cruz!
+
+         G7                              C
+2. Olhos abertos pra sede do povo,
+                    D7                                 G
+Passo bem firme que o medo desterra.
+                     C                  D7           G
+Mãos estendidas que os tronos renegam,
+  E7           Am               D7            G      D7
+Reino de Deus que renova esta terra.
+
+[Refrão]
+        G    G7          C     Am
+Imaculada, Maria de Deus,
+          D         D7               G    D7
+Coração pobre, acolhendo Jesus.
+        G    G7          C     Am
+Imaculada, Maria do povo,
+          D         D7                   G
+Mãe dos aflitos que estão junto à cruz!
+
+                        G7                              C
+3. Faça-se, ó Pai, vossa plena vontade,
+                            D7                                  G
+Que os nossos passos se tornem memória
+                  C             D7       G
+Do amor fiel que Maria gerou:
+  E7           Am        D7                 G     D7
+Reino de Deus atuando na História.
+
+[Refrão Final]
+        G    G7          C     Am
+Imaculada, Maria de Deus,
+          D         D7               G    D7
+Coração pobre, acolhendo Jesus.
+        G    G7          C     Am
+Imaculada, Maria do povo,
+          D         D7                   G
+Mãe dos aflitos que estão junto à cruz!`;
+
+export const EXTRA_SONGS: SeedSongDefinition[] = [
+  {
+    docId: 'seed_entrada_imaculada_maria_de_deus',
+    title: 'Imaculada, Maria de Deus',
+    artist: 'Liturgia Católica',
+    category: 'Entrada',
+    youtubeUrl: 'https://www.youtube.com/watch?v=BOfQqJwew7I',
+    content: IMACULADA_MARIA_DE_DEUS_CONTENT
+  },
+  {
+    docId: 'seed_mariana_imaculada_maria_de_deus',
+    title: 'Imaculada, Maria de Deus',
+    artist: 'Liturgia Católica',
+    category: 'Mariana',
+    youtubeUrl: 'https://www.youtube.com/watch?v=BOfQqJwew7I',
+    content: IMACULADA_MARIA_DE_DEUS_CONTENT
+  },
+  {
+    docId: 'seed_salmo_97_cantai_ao_senhor_deus_salmo_orante',
+    title: 'Salmo 97 - Cantai ao Senhor Deus um canto novo',
+    artist: 'Salmo Orante (Carol Brandino)',
+    category: 'Salmos',
+    youtubeUrl: 'https://youtu.be/2woTn90f10A?is=FSLOM1ljmBQ24I_b',
+    content: `[Refrão]
+     C                            G/B                    Am    A7
+— Cantai ao Senhor Deus um canto novo,
+            Dm   C       G
+Porque ele fez prodígios! (2x)
+
+         F                               G
+— Cantai ao Senhor Deus um canto novo,
+      F    Dm     G
+Porque ele fez prodígios!
+        F                         G
+Sua mão e o seu braço forte e santo,
+      F     Dm     G     F/A  G/B
+Alcançaram-lhe a vitória.
+
+         F                              G
+— O Senhor fez conhecer a salvação,
+      F   Dm     G
+E às nações, sua justiça;
+        F                        G
+Recordou o seu amor sempre fiel,
+     F    Dm   G   F/A  G/B
+Pela casa de Israel.
+
+         F                               G
+— Os confins do universo contemplaram,
+     F       Dm     G
+A salvação do nosso Deus.
+       F                                G
+Aclamai o Senhor Deus, ó terra inteira,
+     F     Dm     G   F/A  G/B
+Alegrai-vos e exultai!
+
+[Refrão Final]
+     C                            G/B                    Am    A7
+— Cantai ao Senhor Deus um canto novo,
+            Dm   C       G        C
+Porque ele fez prodígios! (2x)`
+  },
+  {
+    docId: 'seed_comunhao_povo_de_deus_foi_assim',
+    title: 'Povo de Deus, foi assim',
+    artist: 'Liturgia Católica',
+    category: 'Comunhão',
+    youtubeUrl: 'https://www.youtube.com/watch?v=nSjy1BdORDI',
+    content: `[Intro] G  D  Em  Bm  C  G  D7  G
+
+G                  D
+1. Povo de Deus, foi assim:
+Em                       Bm
+Deus cumpriu a palavra que diz:
+C                 G
+"Uma virgem irá conceber",
+D          A7                   D   D7
+E a visita de Deus me fez mãe!
+
+G                                     D
+Mãe do Senhor, nossa mãe,
+Em                            Bm
+Nós queremos contigo aprender
+C                          G
+A humildade, a confiança total,
+D7                            G
+E escutar o Teu Filho que diz:
+
+[Refrão]
+G   C     D    Em  C     Bm
+Senta comigo à minha mesa,
+Em  Am       G          A7             D
+Nutre a esperança, reúne os irmãos!
+G   C      D      Em   C      Bm
+Planta meu reino, transforma a terra,
+Em   Am    G                    A  D7  G
+Mais que coragem, tens minha mão!
+
+G                  D
+2. Povo de Deus, foi assim:
+Em                                 Bm
+Nem montanha ou distância qualquer
+C                          G
+Me impediu de servir e sorrir.
+D          A7                   D   D7
+Visitei, com meu Deus, fui irmã!
+
+G                                     D
+Mãe do Senhor, nossa mãe,
+Em                            Bm
+Nós queremos contigo aprender
+C                               G
+Desapego, bondade, Teu "sim",
+D7                            G
+E acolher o Teu Filho que diz:
+
+[Refrão]
+G   C     D    Em  C     Bm
+Senta comigo à minha mesa,
+Em  Am       G          A7             D
+Nutre a esperança, reúne os irmãos!
+G   C      D      Em   C      Bm
+Planta meu reino, transforma a terra,
+Em   Am    G                    A  D7  G
+Mais que coragem, tens minha mão!
+
+G                  D
+3. Povo de Deus, foi assim:
+Em                            Bm
+Meu menino cresceu e entendeu,
+C                            G
+Que a vontade do Pai conta mais,
+D          A7                   D   D7
+E a visita foi Deus quem nos fez.
+
+G                                     D
+Mãe do Senhor, nossa mãe,
+Em                            Bm
+Nós queremos contigo aprender
+C                            G
+A justiça, a vontade do Pai,
+D7                            G
+E entender o Teu Filho que diz:
+
+[Refrão]
+G   C     D    Em  C     Bm
+Senta comigo à minha mesa,
+Em  Am       G          A7             D
+Nutre a esperança, reúne os irmãos!
+G   C      D      Em   C      Bm
+Planta meu reino, transforma a terra,
+Em   Am    G                    A  D7  G
+Mais que coragem, tens minha mão!
+
+G                  D
+4. Povo de Deus, foi assim:
+Em                         Bm
+Da verdade jamais se afastou.
+C                            G
+Veio a morte e ficou nosso Pão.
+D          A7                   D   D7
+Visitou-nos e espera por nós.
+
+G                                     D
+Mãe do Senhor, nossa mãe,
+Em                            Bm
+Nós queremos contigo aprender
+C                                 G
+A verdade, a firmeza, o perdão,
+D7                            G
+E seguir o Teu Filho que diz:
+
+[Refrão Final]
+G   C     D    Em  C     Bm
+Senta comigo à minha mesa,
+Em  Am       G          A7             D
+Nutre a esperança, reúne os irmãos!
+G   C      D      Em   C      Bm
+Planta meu reino, transforma a terra,
+Em   Am    G                    A  D7  G
+Mais que coragem, tens minha mão!`
+  }
+];

@@ -92,7 +92,8 @@ import {
   Save,
   Volume2,
   VolumeX,
-  BookOpen
+  BookOpen,
+  Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence, useDragControls } from 'motion/react';
 import { db, auth, storage } from './lib/firebase';
@@ -105,6 +106,15 @@ import { HiddenTutorialPage } from './components/HiddenTutorialPage';
 import { ATO_PENITENCIA_SONGS } from './lib/atoPenitenciaSongs';
 import { LOUVOR_SONGS } from './lib/louvorSongs';
 import { EXTRA_SONGS } from './lib/extraSongs';
+import { COMUNHAO_SONGS } from './lib/comunhaoSongs';
+import { GRUPO_ORACAO_SONGS } from './lib/grupoOracaoSongs';
+import { FLAVIO_VITOR_SONGS } from './lib/flavioVitorSongs';
+import { FRATERNIDADE_SONGS } from './lib/fraternidadeSongs';
+import { SHALOM_SONGS } from './lib/shalomSongs';
+import { ADORACAO_E_VIDA_SONGS } from './lib/adoracaoEVidaSongs';
+import { JUNINHO_VIDA_RELUZ_SONGS } from './lib/juninhoVidaReluzSongs';
+import { FREI_GILSON_SONGS } from './lib/freiGilsonSongs';
+import { extractYoutubeId, findYoutubeVideoForSong } from './lib/youtubeAutoMatcher';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   SongTiming,
@@ -1112,6 +1122,34 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   const canSyncKaraoke = userRole === 'admin' || Boolean(isMasterAdmin);
   const dragControls = useDragControls();
   const youtubeVideoId = useMemo(() => getYoutubeId(song?.youtubeUrl || ''), [song?.youtubeUrl]);
+  const autoMatchedSongIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!song?.id || !song?.title || youtubeVideoId || !isOnline || !db) return;
+    if (autoMatchedSongIdsRef.current.has(song.id)) return;
+    autoMatchedSongIdsRef.current.add(song.id);
+    let cancelled = false;
+    (async () => {
+      try {
+        const match = await findYoutubeVideoForSong({
+          title: song.title,
+          artist: song.artist,
+          category: song.category
+        });
+        if (!cancelled && match?.url) {
+          await updateDoc(doc(db, 'songs', song.id), {
+            youtubeUrl: match.url,
+            updatedAt: serverTimestamp()
+          });
+        }
+      } catch (err) {
+        console.warn('Erro ao buscar vídeo do YouTube para cifra aberta:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [song?.id, song?.title, song?.artist, song?.category, youtubeVideoId, isOnline]);
 
   const displayLines = useMemo(
     () => prepareDisplayLines(processedContent, isHtml),
@@ -3063,7 +3101,11 @@ export default function App() {
     return cachedSongs.length === 0 && cachedUsers.length === 0;
   });
   const [saving, setSaving] = useState(false);
-  const [songs, setSongs] = useState<Song[]>(() => readOfflineCache<Song[]>('offline_cache_songs', []));
+  const [songs, setSongs] = useState<Song[]>(() =>
+    [...readOfflineCache<Song[]>('offline_cache_songs', [])].sort((a, b) =>
+      (a.title || '').trim().localeCompare((b.title || '').trim(), 'pt-BR', { sensitivity: 'base' })
+    )
+  );
   const [playlists, setPlaylists] = useState<Playlist[]>(() => readOfflineCache<Playlist[]>('offline_cache_playlists', []));
   const [accessUsers, setAccessUsers] = useState<AccessUser[]>(() => readOfflineCache<AccessUser[]>('offline_cache_users', []));
   const [events, setEvents] = useState<MuralEvent[]>(() => readOfflineCache<MuralEvent[]>('offline_cache_events', []));
@@ -3476,6 +3518,12 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [viewingSong, setViewingSong] = useState<Song | null>(null);
   const [editingSong, setEditingSong] = useState<Partial<Song> | null>(null);
+  const [searchingSongYoutube, setSearchingSongYoutube] = useState(false);
+  const [songYoutubeSearchMsg, setSongYoutubeSearchMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSongYoutubeSearchMsg(null);
+  }, [viewMode, editingSong?.id]);
 
   // Prevenção de saída/recarregamento acidental durante edição de cifras
   useEffect(() => {
@@ -3555,6 +3603,17 @@ export default function App() {
     let atoPenitenciaSeedStarted = false;
     let louvorSeedStarted = false;
     let extraSongsSeedStarted = false;
+    let comunhaoSeedStarted = false;
+    let grupoOracaoSeedStarted = false;
+    let flavioVitorSeedStarted = false;
+    let fraternidadeSeedStarted = false;
+    let shalomSeedStarted = false;
+    let adoracaoEVidaSeedStarted = false;
+    let juninhoVidaReluzSeedStarted = false;
+    let freiGilsonSeedStarted = false;
+    let youtubeBackfillRunning = false;
+    let latestLiveDocs: Song[] = [];
+    const attemptedYoutubeBackfillIds = new Set<string>();
     const migratedNovoMissalIds = new Set<string>();
     const normalizeSongTitle = (t: string) =>
       t
@@ -3566,7 +3625,9 @@ export default function App() {
         .trim();
 
     const unsubSongs = onSnapshot(songsQuery, (snapshot) => {
-      const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Song[];
+      const docs = (snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Song[]).sort((a, b) =>
+        (a.title || '').trim().localeCompare((b.title || '').trim(), 'pt-BR', { sensitivity: 'base' })
+      );
       setSongs(docs);
       writeOfflineCache('offline_cache_songs', docs);
       setLoading(false);
@@ -3750,6 +3811,517 @@ export default function App() {
             extraSongsSeedStarted = false;
           }
         })();
+      }
+
+      if (
+        !comunhaoSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('comunhao_seeded_v1') !== 'done'
+      ) {
+        comunhaoSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < COMUNHAO_SONGS.length; i += chunkSize) {
+              const chunk = COMUNHAO_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === 'Comunhão')
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('comunhao_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras de Comunhão:', seedErr);
+            comunhaoSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !grupoOracaoSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('grupo_oracao_seeded_v1') !== 'done'
+      ) {
+        grupoOracaoSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < GRUPO_ORACAO_SONGS.length; i += chunkSize) {
+              const chunk = GRUPO_ORACAO_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('grupo_oracao_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras do Grupo de Oração:', seedErr);
+            grupoOracaoSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !flavioVitorSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('flavio_vitor_seeded_v1') !== 'done'
+      ) {
+        flavioVitorSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < FLAVIO_VITOR_SONGS.length; i += chunkSize) {
+              const chunk = FLAVIO_VITOR_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('flavio_vitor_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras de Flávio Vitor Jr.:', seedErr);
+            flavioVitorSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !fraternidadeSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('fraternidade_seeded_v1') !== 'done'
+      ) {
+        fraternidadeSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < FRATERNIDADE_SONGS.length; i += chunkSize) {
+              const chunk = FRATERNIDADE_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('fraternidade_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras da Fraternidade São João Paulo II:', seedErr);
+            fraternidadeSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !shalomSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('shalom_seeded_v1') !== 'done'
+      ) {
+        shalomSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < SHALOM_SONGS.length; i += chunkSize) {
+              const chunk = SHALOM_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('shalom_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras da Comunidade Católica Shalom:', seedErr);
+            shalomSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !adoracaoEVidaSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('adoracao_e_vida_seeded_v1') !== 'done'
+      ) {
+        adoracaoEVidaSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < ADORACAO_E_VIDA_SONGS.length; i += chunkSize) {
+              const chunk = ADORACAO_E_VIDA_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('adoracao_e_vida_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras do Ministério Adoração e Vida:', seedErr);
+            adoracaoEVidaSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !juninhoVidaReluzSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('juninho_vida_reluz_seeded_v1') !== 'done'
+      ) {
+        juninhoVidaReluzSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < JUNINHO_VIDA_RELUZ_SONGS.length; i += chunkSize) {
+              const chunk = JUNINHO_VIDA_RELUZ_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('juninho_vida_reluz_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras de Juninho Cassimiro e Vida Reluz:', seedErr);
+            juninhoVidaReluzSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !freiGilsonSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('frei_gilson_seeded_v1') !== 'done'
+      ) {
+        freiGilsonSeedStarted = true;
+        (async () => {
+          try {
+            const chunkSize = 10;
+            for (let i = 0; i < FREI_GILSON_SONGS.length; i += chunkSize) {
+              const chunk = FREI_GILSON_SONGS.slice(i, i + chunkSize);
+              await Promise.all(
+                chunk.map(async (seed) => {
+                  const targetNorm = normalizeSongTitle(seed.title);
+                  const existing = docs.find(
+                    (s) =>
+                      s.id === seed.docId ||
+                      (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                  );
+
+                  if (!existing) {
+                    await setDoc(
+                      doc(db, 'songs', seed.docId),
+                      {
+                        title: seed.title,
+                        artist: seed.artist,
+                        content: seed.content,
+                        category: seed.category,
+                        youtubeUrl: seed.youtubeUrl,
+                        lineHeight: 1.5,
+                        letterSpacing: 0,
+                        textAlign: 'left',
+                        ownerId: 'Vilmardigital',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                      },
+                      { merge: true }
+                    );
+                  } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                    await updateDoc(doc(db, 'songs', existing.id), {
+                      youtubeUrl: seed.youtubeUrl,
+                      updatedAt: serverTimestamp()
+                    });
+                  }
+                })
+              );
+            }
+            localStorage.setItem('frei_gilson_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifras do Frei Gilson:', seedErr);
+            freiGilsonSeedStarted = false;
+          }
+        })();
+      }
+
+      if (!snapshot.metadata.fromCache && typeof navigator !== 'undefined' && navigator.onLine) {
+        latestLiveDocs = docs;
+        const hasPendingYoutube = latestLiveDocs.some(
+          (s) =>
+            Boolean(s.title?.trim()) &&
+            (!s.youtubeUrl || !extractYoutubeId(s.youtubeUrl)) &&
+            !attemptedYoutubeBackfillIds.has(s.id)
+        );
+        if (hasPendingYoutube && !youtubeBackfillRunning) {
+          youtubeBackfillRunning = true;
+          (async () => {
+            try {
+              const batchSize = 3;
+              while (true) {
+                const pendingBatch = latestLiveDocs
+                  .filter(
+                    (s) =>
+                      Boolean(s.title?.trim()) &&
+                      (!s.youtubeUrl || !extractYoutubeId(s.youtubeUrl)) &&
+                      !attemptedYoutubeBackfillIds.has(s.id)
+                  )
+                  .slice(0, batchSize);
+
+                if (pendingBatch.length === 0) break;
+
+                await Promise.all(
+                  pendingBatch.map(async (songItem) => {
+                    attemptedYoutubeBackfillIds.add(songItem.id);
+                    try {
+                      const match = await findYoutubeVideoForSong({
+                        title: songItem.title,
+                        artist: songItem.artist,
+                        category: songItem.category
+                      });
+                      if (match?.url) {
+                        await updateDoc(doc(db, 'songs', songItem.id), {
+                          youtubeUrl: match.url,
+                          updatedAt: serverTimestamp()
+                        });
+                      }
+                    } catch (ytErr) {
+                      console.warn(`Não foi possível adicionar vídeo do YouTube para "${songItem.title}":`, ytErr);
+                    }
+                  })
+                );
+
+                await new Promise((resolve) => setTimeout(resolve, 150));
+              }
+            } finally {
+              youtubeBackfillRunning = false;
+            }
+          })();
+        }
       }
     }, (error) => {
       console.error("Songs listener error:", error);
@@ -4964,7 +5536,10 @@ export default function App() {
       return true;
     })
     .filter(s => !selectedCategory || s.category === selectedCategory)
-    .filter(s => s.title.toLowerCase().includes(searchTerm.toLowerCase()));
+    .filter(s => s.title.toLowerCase().includes(searchTerm.toLowerCase()))
+    .sort((a, b) =>
+      (a.title || '').trim().localeCompare((b.title || '').trim(), 'pt-BR', { sensitivity: 'base' })
+    );
 
   const filteredPlaylists = playlists
     .filter(p => {
@@ -5856,17 +6431,61 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-bold text-gray-700 uppercase tracking-wider mb-2">Link do YouTube (Opcional)</label>
+                  <div className="flex items-center justify-between mb-2 gap-2">
+                    <label className="block text-sm font-bold text-gray-700 uppercase tracking-wider">Link do YouTube (Opcional)</label>
+                    <button
+                      type="button"
+                      disabled={searchingSongYoutube}
+                      onClick={async () => {
+                        const title = editingSong?.title?.trim() || '';
+                        if (!title) {
+                          setSongYoutubeSearchMsg('Digite o título da música antes de buscar no YouTube.');
+                          return;
+                        }
+                        setSongYoutubeSearchMsg(null);
+                        setSearchingSongYoutube(true);
+                        try {
+                          const match = await findYoutubeVideoForSong({
+                            title,
+                            artist: editingSong?.artist,
+                            category: editingSong?.category || selectedCategory || undefined
+                          });
+                          if (match?.url) {
+                            setEditingSong((prev) => prev ? { ...prev, youtubeUrl: match.url } : prev);
+                            setSongYoutubeSearchMsg(`Vídeo localizado: ${match.title}`);
+                          } else {
+                            setSongYoutubeSearchMsg('Nenhum vídeo encontrado para esta cifra.');
+                          }
+                        } finally {
+                          setSearchingSongYoutube(false);
+                        }
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 text-red-600 rounded-lg text-[10px] font-black uppercase tracking-widest hover:bg-red-100 transition-colors border border-red-200 shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                      {searchingSongYoutube ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Youtube className="w-3.5 h-3.5" />
+                      )}
+                      {searchingSongYoutube ? 'Buscando...' : 'Buscar no YouTube'}
+                    </button>
+                  </div>
                   <div className="relative">
                     <Youtube className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
                     <input 
                       type="text" 
                       value={editingSong?.youtubeUrl || ''}
-                      onChange={e => setEditingSong({...editingSong, youtubeUrl: e.target.value})}
+                      onChange={e => {
+                        setSongYoutubeSearchMsg(null);
+                        setEditingSong({...editingSong, youtubeUrl: e.target.value});
+                      }}
                       placeholder="https://www.youtube.com/watch?v=..."
                       className="w-full bg-white border border-realorange-250 rounded-xl pl-12 pr-4 py-3 focus:ring-2 focus:ring-realorange-500 outline-none text-zinc-900 placeholder:text-gray-405"
                     />
                   </div>
+                  {songYoutubeSearchMsg && (
+                    <p className="mt-1.5 text-xs text-gray-500 font-medium">{songYoutubeSearchMsg}</p>
+                  )}
                 </div>
 
                 <div>
@@ -6239,6 +6858,9 @@ export default function App() {
                       .filter(song => 
                         song.title.toLowerCase().includes(playlistSongSearchTerm.toLowerCase()) ||
                         song.category.toLowerCase().includes(playlistSongSearchTerm.toLowerCase())
+                      )
+                      .sort((a, b) =>
+                        (a.title || '').trim().localeCompare((b.title || '').trim(), 'pt-BR', { sensitivity: 'base' })
                       )
                       .map(song => {
                       const isSelected = editingPlaylist?.songIds?.includes(song.id);

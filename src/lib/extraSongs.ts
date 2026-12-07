@@ -250,5 +250,108 @@ G   C      D      Em   C      Bm
 Planta meu reino, transforma a terra,
 Em   Am    G                    A  D7  G
 Mais que coragem, tens minha mão!`
+  },
+  {
+    docId: 'seed_espirito_santo_sopra_em_nos',
+    title: 'Sopra em Nós',
+    artist: 'Irmã Ana Paula (Carmelitas Mensageiras)',
+    category: 'Espírito Santo',
+    youtubeUrl: 'https://www.youtube.com/watch?v=7ObT7LQd6ls',
+    content: `[Intro] Am  G/B  C  G  Am  G  F7M
+
+[Primeira Parte]
+Am        G/B
+Minha alma tem sede
+C              G
+De Ti, ó meu Deus
+Am        G
+Minha alma suspira
+F7M
+Por Ti
+
+Am        G/B
+Minha alma tem sede
+C              G
+De Ti, ó meu Deus
+Am        G
+Minha alma suspira
+F7M
+Por Ti
+
+[Pré-Refrão]
+Am
+Sopra em nós
+G
+Sopra em nós
+F7M
+Somos Teus filhos, ó Pai
+G4        G
+Estamos reunidos em Teu nome
+
+Am
+Sopra em nós
+G
+Sopra em nós
+F7M
+Somos Teus filhos, ó Pai
+G4        G
+Estamos reunidos em Teu nome
+
+[Solo] Am  G/B  C  G  Am  G  F7M
+
+[Refrão]
+C9        G/B
+Ó, vento impetuoso
+Am7
+Vem nesse lugar
+C/G       F7M
+Fortalece o que é fraco
+C/E
+Com o Teu poder
+G
+Rasgue o céu, ó meu Pai
+Am7
+Sopra hoje aqui
+F7M            G
+Vem, Espírito Santo, vem
+
+C9        G/B
+Ó, vento impetuoso
+Am7
+Vem nesse lugar
+C/G       F7M
+Fortalece o que é fraco
+C/E
+Com o Teu poder
+G
+Rasgue o céu, ó meu Pai
+Am7
+Sopra hoje aqui
+F7M            G
+Vem, Espírito Santo, vem
+
+[Ponte]
+Am        G/B      C
+Sopra em nós, sopra em nós
+Am        G        F7M
+Sopra em nós, sopra em nós
+
+[Refrão Final]
+C9        G/B
+Ó, vento impetuoso
+Am7
+Vem nesse lugar
+C/G       F7M
+Fortalece o que é fraco
+C/E
+Com o Teu poder
+G
+Rasgue o céu, ó meu Pai
+Am7
+Sopra hoje aqui
+F7M            G
+Vem, Espírito Santo, vem
+
+[Final] Am  G/B  C9  Am  G  F7M  Am9`
   }
 ];

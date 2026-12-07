@@ -3768,7 +3768,7 @@ export default function App() {
         !snapshot.metadata.fromCache &&
         typeof navigator !== 'undefined' &&
         navigator.onLine &&
-        localStorage.getItem('extra_songs_seeded_v4') !== 'done'
+        localStorage.getItem('extra_songs_seeded_v5') !== 'done'
       ) {
         extraSongsSeedStarted = true;
         (async () => {
@@ -3813,7 +3813,7 @@ export default function App() {
                 });
               }
             }
-            localStorage.setItem('extra_songs_seeded_v4', 'done');
+            localStorage.setItem('extra_songs_seeded_v5', 'done');
           } catch (seedErr) {
             console.error('Erro ao adicionar cifras extras:', seedErr);
             extraSongsSeedStarted = false;

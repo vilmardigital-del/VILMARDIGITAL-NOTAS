@@ -3563,6 +3563,7 @@ export default function App() {
   const playlistSearchRef = useRef<HTMLInputElement>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [categorySectionSearchTerm, setCategorySectionSearchTerm] = useState('');
   const [playlistSongSearchTerm, setPlaylistSongSearchTerm] = useState('');
 
   const handleProfilePicUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4637,6 +4638,7 @@ export default function App() {
       }
       setEditingPlaylist(null);
       setPlaylistSongSearchTerm('');
+      setCategorySectionSearchTerm('');
       setCurrentCategoryTab(null);
       setActiveTab('songs');
       setViewMode('categories');
@@ -5600,28 +5602,110 @@ export default function App() {
     return { syncGroupKey: 'master', syncOwnerName: null };
   })();
 
-  const filteredSongs = songs
-    .filter(s => {
-      if (isMasterAdmin) return true;
-      if (userRole === 'admin') return true;
-      if (userRole === 'viewer') {
-        if (userIdentifier === 'Público') {
-          return true; // Public access has view permissions for all songs
-        }
-        const creatorName = currentUserDoc?.creatorName;
-        const creatorId = currentUserDoc?.createdBy;
-        const isCreatorMaster = creatorId === 'master' || creatorName === 'Vilmardigital' || creatorName === 'Master' || !creatorId;
-        const isFromMyCreator = creatorName && (s.ownerId === creatorName || s.ownerId === creatorId);
-        const isMasterSong = !s.ownerId || s.ownerId === 'Vilmardigital' || s.ownerId === 'master';
-        return isFromMyCreator || (isCreatorMaster ? isMasterSong : false);
-      }
+  const normalizeSearchText = (text: string) =>
+    (text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+  const stripChordBrackets = (text: string) =>
+    (text || '').replace(/\[[^\]]+\]/g, '');
+
+  const songMatchesSearchQuery = (song: Song, rawQuery: string) => {
+    const normalizedQuery = normalizeSearchText(rawQuery).replace(/\s+/g, ' ').trim();
+    if (!normalizedQuery) return true;
+
+    const normTitle = normalizeSearchText(song.title || '').replace(/\s+/g, ' ');
+    const normRawContent = normalizeSearchText(song.content || '').replace(/\s+/g, ' ');
+    const normLyricsOnly = normalizeSearchText(stripChordBrackets(song.content || '')).replace(/\s+/g, ' ');
+
+    if (
+      normTitle.includes(normalizedQuery) ||
+      normRawContent.includes(normalizedQuery) ||
+      normLyricsOnly.includes(normalizedQuery)
+    ) {
       return true;
-    })
+    }
+
+    const tokens = normalizedQuery.split(' ').filter(Boolean);
+    if (tokens.length > 1) {
+      const combined = `${normTitle} ${normRawContent} ${normLyricsOnly}`;
+      return tokens.every(token => combined.includes(token));
+    }
+
+    return false;
+  };
+
+  const getMatchingLyricSnippet = (song: Song, rawQuery: string): string | null => {
+    const normalizedQuery = normalizeSearchText(rawQuery).replace(/\s+/g, ' ').trim();
+    if (!normalizedQuery) return null;
+
+    const lines = (song.content || '').split(/\r?\n/);
+    let fallbackLine: string | null = null;
+    const tokens = normalizedQuery.split(' ').filter(t => t.length >= 2);
+
+    for (const line of lines) {
+      const cleanLine = stripChordBrackets(line).replace(/\s+/g, ' ').trim();
+      if (!cleanLine) continue;
+      const normLine = normalizeSearchText(cleanLine);
+      if (normLine.includes(normalizedQuery)) {
+        return cleanLine;
+      }
+      if (!fallbackLine && tokens.length > 0 && tokens.every(t => normLine.includes(t))) {
+        fallbackLine = cleanLine;
+      }
+    }
+
+    if (fallbackLine) return fallbackLine;
+
+    if (tokens.length > 0) {
+      for (const line of lines) {
+        const cleanLine = stripChordBrackets(line).replace(/\s+/g, ' ').trim();
+        if (!cleanLine) continue;
+        const normLine = normalizeSearchText(cleanLine);
+        if (tokens.some(t => normLine.includes(t))) {
+          return cleanLine;
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const accessibleSongs = songs.filter(s => {
+    if (isMasterAdmin) return true;
+    if (userRole === 'admin') return true;
+    if (userRole === 'viewer') {
+      if (userIdentifier === 'Público') {
+        return true; // Public access has view permissions for all songs
+      }
+      const creatorName = currentUserDoc?.creatorName;
+      const creatorId = currentUserDoc?.createdBy;
+      const isCreatorMaster = creatorId === 'master' || creatorName === 'Vilmardigital' || creatorName === 'Master' || !creatorId;
+      const isFromMyCreator = creatorName && (s.ownerId === creatorName || s.ownerId === creatorId);
+      const isMasterSong = !s.ownerId || s.ownerId === 'Vilmardigital' || s.ownerId === 'master';
+      return isFromMyCreator || (isCreatorMaster ? isMasterSong : false);
+    }
+    return true;
+  });
+
+  const filteredSongs = accessibleSongs
     .filter(s => !selectedCategory || s.category === selectedCategory)
-    .filter(s => s.title.toLowerCase().includes(searchTerm.toLowerCase()))
+    .filter(s => songMatchesSearchQuery(s, searchTerm))
     .sort((a, b) =>
       (a.title || '').trim().localeCompare((b.title || '').trim(), 'pt-BR', { sensitivity: 'base' })
     );
+
+  const categorySectionMatchedSongs = currentCategoryTab
+    ? accessibleSongs
+        .filter(s =>
+          (currentCategoryTab === 'missa' ? CATEGORIES_MISSA : CATEGORIES_GRUPO).includes(s.category)
+        )
+        .filter(s => songMatchesSearchQuery(s, categorySectionSearchTerm))
+        .sort((a, b) =>
+          (a.title || '').trim().localeCompare((b.title || '').trim(), 'pt-BR', { sensitivity: 'base' })
+        )
+    : [];
 
   const filteredPlaylists = playlists
     .filter(p => {
@@ -5666,6 +5750,7 @@ export default function App() {
                 onClick={() => {
                   if (activeTab === 'songs' && viewMode === 'categories' && currentCategoryTab !== null) {
                     setCurrentCategoryTab(null);
+                    setCategorySectionSearchTerm('');
                   } else if (viewMode === 'songs') {
                     setViewMode('categories');
                   } else if (viewMode === 'edit-song') {
@@ -5687,6 +5772,7 @@ export default function App() {
                 setActiveTab('songs');
                 setViewMode('categories');
                 setCurrentCategoryTab(null);
+                setCategorySectionSearchTerm('');
               }}
               className="shrink-0 bg-emerald-950 rounded-xl overflow-hidden shadow-2xs border border-emerald-400/60 hover:border-emerald-500 hover:scale-105 active:scale-95 transition-all cursor-pointer flex items-center justify-center"
               title="Ir para o Menu Principal"
@@ -5817,7 +5903,10 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-3">
                     {/* Option 1: Cifras para Missa */}
                     <button
-                      onClick={() => setCurrentCategoryTab('missa')}
+                      onClick={() => {
+                        setCategorySectionSearchTerm('');
+                        setCurrentCategoryTab('missa');
+                      }}
                       className="bg-gradient-to-br from-white to-orange-50/10 p-3.5 rounded-2xl border-2 border-orange-500 flex flex-col items-start gap-2.5 hover:shadow-lg hover:-translate-y-0.5 transition-all group active:scale-95 text-left relative overflow-hidden shadow-xs cursor-pointer"
                     >
                       <div className="absolute -right-1 -bottom-1 opacity-5 pointer-events-none transform scale-110">
@@ -5839,7 +5928,10 @@ export default function App() {
 
                     {/* Option 2: Grupo de Oração */}
                     <button
-                      onClick={() => setCurrentCategoryTab('grupo')}
+                      onClick={() => {
+                        setCategorySectionSearchTerm('');
+                        setCurrentCategoryTab('grupo');
+                      }}
                       className="bg-gradient-to-br from-white to-orange-50/10 p-3.5 rounded-2xl border-2 border-orange-500 flex flex-col items-start gap-2.5 hover:shadow-lg hover:-translate-y-0.5 transition-all group active:scale-95 text-left relative overflow-hidden shadow-xs cursor-pointer"
                     >
                       <div className="absolute -right-1 -bottom-1 opacity-5 pointer-events-none transform scale-110">
@@ -6103,38 +6195,204 @@ export default function App() {
                       </p>
                     </div>
                     <button
-                      onClick={() => setCurrentCategoryTab(null)}
+                      onClick={() => {
+                        setCurrentCategoryTab(null);
+                        setCategorySectionSearchTerm('');
+                      }}
                       className="px-3 py-1.5 bg-white border border-orange-200 hover:border-orange-300 rounded-xl text-[10px] font-black text-orange-700 shadow-sm uppercase tracking-wider cursor-pointer"
                     >
                       Voltar
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    {(currentCategoryTab === 'missa' ? CATEGORIES_MISSA : CATEGORIES_GRUPO).map(category => (
+                  {/* Lyrics & Word Search Box inside Missa / Grupo de Oração */}
+                  <div className="relative">
+                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-orange-500 w-5 h-5" />
+                    <input
+                      type="text"
+                      value={categorySectionSearchTerm}
+                      onChange={(e) => setCategorySectionSearchTerm(e.target.value)}
+                      placeholder={
+                        currentCategoryTab === 'missa'
+                          ? 'Localizar cifra por trecho da letra ou palavras...'
+                          : 'Localizar cifra por trecho da letra ou palavras...'
+                      }
+                      className="w-full bg-white border-2 border-orange-200 focus:border-orange-500 rounded-2xl py-3 pl-12 pr-10 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-4 focus:ring-orange-500/10 transition-all shadow-xs"
+                    />
+                    {categorySectionSearchTerm && (
                       <button
-                        key={category}
-                        onClick={() => {
-                          setSelectedCategory(category);
-                          setViewMode('songs');
-                        }}
-                        className="bg-white p-3.5 rounded-2xl border-2 border-orange-500 flex flex-col items-start gap-2.5 hover:shadow-lg hover:-translate-y-0.5 transition-all group active:scale-95 relative overflow-hidden text-left cursor-pointer"
+                        type="button"
+                        onClick={() => setCategorySectionSearchTerm('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-orange-600 rounded-full hover:bg-orange-50 transition-colors cursor-pointer"
+                        aria-label="Limpar busca"
                       >
-                        <div className="absolute top-0 right-0 p-2 opacity-10 pointer-events-none transform translate-x-2 -translate-y-2">
-                          {getCategoryIcon(category, "w-12 h-12 text-orange-600")}
-                        </div>
-                        <div className="bg-orange-100 text-orange-600 p-1.5 rounded-lg group-hover:bg-orange-200 transition-colors backdrop-blur-sm border border-orange-200">
-                          {getCategoryIcon(category, "w-4 h-4")}
-                        </div>
-                        <div className="text-left">
-                          <span className="block font-bold text-orange-950 text-sm leading-tight drop-shadow-sm">{category}</span>
-                          <span className="text-[9px] text-orange-600 font-bold uppercase tracking-wider">
-                            {songs.filter(s => s.category === category).length} CIFRAS
-                          </span>
-                        </div>
+                        <X className="w-4 h-4" />
                       </button>
-                    ))}
+                    )}
                   </div>
+
+                  {categorySectionSearchTerm.trim() ? (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-orange-700">
+                          {categorySectionMatchedSongs.length}{' '}
+                          {categorySectionMatchedSongs.length === 1 ? 'cifra encontrada' : 'cifras encontradas'}
+                        </span>
+                      </div>
+
+                      {categorySectionMatchedSongs.length > 0 ? (
+                        <div className="flex flex-col gap-2.5">
+                          {categorySectionMatchedSongs.map(song => {
+                            const snippet = getMatchingLyricSnippet(song, categorySectionSearchTerm);
+                            return (
+                              <div
+                                key={song.id}
+                                className="bg-white p-4 rounded-xl border border-orange-200 flex items-center justify-between group active:bg-gray-50"
+                              >
+                                <div
+                                  onClick={() => setViewingSong(song)}
+                                  className="flex-1 cursor-pointer overflow-hidden flex items-center gap-3"
+                                >
+                                  <div className="shrink-0 text-orange-700 bg-orange-50 p-2 rounded-lg">
+                                    {getCategoryIcon(song.category, "w-4 h-4")}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <h3 className="font-bold text-gray-900 truncate">{song.title}</h3>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-xs text-orange-600 font-bold uppercase tracking-wider">
+                                        {song.category}
+                                      </span>
+                                      {song.ownerId && (
+                                        <>
+                                          <span className="text-gray-300 text-[10px]">•</span>
+                                          <span className="text-[10px] text-gray-400 font-semibold lowercase bg-gray-100 px-1.5 py-0.5 rounded">
+                                            by {song.ownerId}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                    {snippet && (
+                                      <p className="text-xs text-gray-500 italic truncate mt-1">
+                                        "{snippet}"
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                {userRole === 'admin' && (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setPlaylistPickerSong(song);
+                                        setPlaylistPickerSearch('');
+                                        setNewQuickPlaylistTitle('');
+                                        setPlaylistPickerFeedback(null);
+                                      }}
+                                      title="Adicionar à playlist"
+                                      aria-label="Adicionar à playlist"
+                                      className="p-2 text-gray-400 hover:text-orange-600 transition-colors cursor-pointer"
+                                    >
+                                      <ListPlus className="w-5 h-5" />
+                                    </button>
+                                    {(isMasterAdmin || song.ownerId === userIdentifier) && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setEditingSong(song);
+                                            setViewMode('edit-song');
+                                          }}
+                                          title="Editar cifra"
+                                          aria-label="Editar cifra"
+                                          className="p-2 text-gray-400 hover:text-orange-600 transition-colors cursor-pointer"
+                                        >
+                                          <Edit2 className="w-5 h-5" />
+                                        </button>
+                                        {deletingId === song.id ? (
+                                          <div className="flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setDeletingId(null);
+                                              }}
+                                              className="px-2 py-1 text-xs font-bold text-gray-500 bg-gray-100 rounded-lg"
+                                            >
+                                              Não
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleDeleteSong(song.id);
+                                              }}
+                                              className="px-2 py-1 text-xs font-bold text-white bg-orange-600 rounded-lg shadow-sm"
+                                            >
+                                              Sim
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              setDeletingId(song.id);
+                                            }}
+                                            title="Excluir cifra"
+                                            aria-label="Excluir cifra"
+                                            className="p-2 text-gray-400 hover:text-orange-600 transition-colors z-10 cursor-pointer"
+                                          >
+                                            <Trash2 className="w-5 h-5" />
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="py-12 flex flex-col items-center justify-center text-center opacity-50">
+                          <Music className="w-12 h-12 mb-3 text-orange-400" />
+                          <p className="text-sm font-bold text-gray-600">
+                            Nenhuma cifra encontrada com esse trecho ou palavra
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3">
+                      {(currentCategoryTab === 'missa' ? CATEGORIES_MISSA : CATEGORIES_GRUPO).map(category => (
+                        <button
+                          key={category}
+                          onClick={() => {
+                            setSelectedCategory(category);
+                            setViewMode('songs');
+                          }}
+                          className="bg-white p-3.5 rounded-2xl border-2 border-orange-500 flex flex-col items-start gap-2.5 hover:shadow-lg hover:-translate-y-0.5 transition-all group active:scale-95 relative overflow-hidden text-left cursor-pointer"
+                        >
+                          <div className="absolute top-0 right-0 p-2 opacity-10 pointer-events-none transform translate-x-2 -translate-y-2">
+                            {getCategoryIcon(category, "w-12 h-12 text-orange-600")}
+                          </div>
+                          <div className="bg-orange-100 text-orange-600 p-1.5 rounded-lg group-hover:bg-orange-200 transition-colors backdrop-blur-sm border border-orange-200">
+                            {getCategoryIcon(category, "w-4 h-4")}
+                          </div>
+                          <div className="text-left">
+                            <span className="block font-bold text-orange-950 text-sm leading-tight drop-shadow-sm">{category}</span>
+                            <span className="text-[9px] text-orange-600 font-bold uppercase tracking-wider">
+                              {songs.filter(s => s.category === category).length} CIFRAS
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </motion.div>
@@ -6352,16 +6610,28 @@ export default function App() {
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
                 <input 
                   type="text" 
-                  placeholder="Buscar cifra..."
+                  placeholder="Buscar por título, trecho da letra ou palavras..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full bg-white border border-orange-200 rounded-xl py-3 pl-12 pr-4 focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-none transition-shadow"
+                  className="w-full bg-white border border-orange-200 rounded-xl py-3 pl-12 pr-10 focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-none transition-shadow"
                 />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-orange-600 rounded-full hover:bg-orange-50 transition-colors cursor-pointer"
+                    aria-label="Limpar busca"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
               {filteredSongs.length > 0 ? (
                 <div className="flex flex-col gap-3">
-                  {filteredSongs.map(song => (
+                  {filteredSongs.map(song => {
+                    const lyricSnippet = searchTerm.trim() ? getMatchingLyricSnippet(song, searchTerm) : null;
+                    return (
                     <div 
                       key={song.id}
                       className="bg-white p-4 rounded-xl border border-orange-200 flex items-center justify-between group active:bg-gray-50"
@@ -6373,7 +6643,7 @@ export default function App() {
                         <div className="shrink-0 text-orange-700 bg-orange-50 p-2 rounded-lg">
                           {getCategoryIcon(song.category, "w-4 h-4")}
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <h3 className="font-bold text-gray-900 truncate">{song.title}</h3>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-xs text-gray-400 font-medium uppercase tracking-wider">
@@ -6388,6 +6658,11 @@ export default function App() {
                               </>
                             )}
                           </div>
+                          {lyricSnippet && (
+                            <p className="text-xs text-gray-500 italic truncate mt-1">
+                              "{lyricSnippet}"
+                            </p>
+                          )}
                         </div>
                       </div>
                       {userRole === 'admin' && (
@@ -6466,7 +6741,8 @@ export default function App() {
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="py-20 flex flex-col items-center justify-center text-center opacity-40">

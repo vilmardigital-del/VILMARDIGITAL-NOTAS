@@ -4637,7 +4637,9 @@ export default function App() {
       }
       setEditingPlaylist(null);
       setPlaylistSongSearchTerm('');
-      setViewMode('playlist-list');
+      setCurrentCategoryTab(null);
+      setActiveTab('songs');
+      setViewMode('categories');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'playlists');
     } finally {
@@ -6937,87 +6939,11 @@ export default function App() {
                 <div>
                   <label className="block text-sm font-bold text-gray-700 uppercase tracking-wider mb-1">Data</label>
                   <input 
-                    type="date"
+                    type="date" 
                     value={editingPlaylist?.date || ''}
                     onChange={e => setEditingPlaylist({...editingPlaylist, date: e.target.value})}
                     className="w-48 h-11 bg-white border-2 border-orange-200 rounded-xl px-4 py-2 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 outline-none transition-all text-sm"
                   />
-                </div>
-
-
-                
-                <div className="mt-1">
-                  <label className="block text-sm font-bold text-gray-700 uppercase tracking-wider mb-2">Músicas Selecionadas ({editingPlaylist?.songIds?.length || 0})</label>
-                  
-                  <div className="relative mb-2">
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-orange-400 w-4 h-4" />
-                    <input 
-                      ref={playlistSearchRef}
-                      type="text" 
-                      placeholder="Localizar música..."
-                      value={playlistSongSearchTerm}
-                      onChange={(e) => setPlaylistSongSearchTerm(e.target.value)}
-                      className="w-full h-10 bg-white border-2 border-orange-200 rounded-xl py-2 pl-10 pr-4 text-sm focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 outline-none transition-all"
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-2 max-h-[400px] overflow-auto bg-gray-100 p-2 rounded-2xl">
-                    {songs
-                      .filter(song => 
-                        song.title.toLowerCase().includes(playlistSongSearchTerm.toLowerCase()) ||
-                        song.category.toLowerCase().includes(playlistSongSearchTerm.toLowerCase())
-                      )
-                      .sort((a, b) =>
-                        (a.title || '').trim().localeCompare((b.title || '').trim(), 'pt-BR', { sensitivity: 'base' })
-                      )
-                      .map(song => {
-                      const isSelected = editingPlaylist?.songIds?.includes(song.id);
-                      return (
-                        <button
-                          key={song.id}
-                          type="button"
-                          onClick={() => {
-                            const currentIds = editingPlaylist?.songIds || [];
-                            if (isSelected) {
-                              setEditingPlaylist({...editingPlaylist, songIds: currentIds.filter(id => id !== song.id)});
-                            } else {
-                              setEditingPlaylist({...editingPlaylist, songIds: [...currentIds, song.id]});
-                              setPlaylistSongSearchTerm('');
-                              playlistSearchRef.current?.focus();
-                            }
-                          }}
-                          className={`p-2.5 rounded-xl border flex items-center justify-between transition-all ${
-                            isSelected 
-                              ? 'bg-yellow-400 border-yellow-400 text-yellow-950 shadow-md' 
-                              : 'bg-white border-orange-200 text-gray-900'
-                          }`}
-                        >
-                          <div className="text-left flex items-center gap-3 overflow-hidden">
-                            <div className={isSelected ? 'text-yellow-700' : 'text-orange-600'}>
-                              {getCategoryIcon(song.category, "w-4 h-4")}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-bold text-sm truncate">{song.title}</p>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <p className={`text-[10px] uppercase tracking-wider ${isSelected ? 'text-yellow-800' : 'text-gray-400'}`}>
-                                  {song.category}
-                                </p>
-                                {song.ownerId && (
-                                  <>
-                                    <span className={`${isSelected ? 'text-yellow-700' : 'text-gray-300'} text-[8px]`}>•</span>
-                                    <span className={`text-[8px] font-semibold lowercase px-1.5 py-0.5 rounded ${isSelected ? 'bg-yellow-500/30 text-yellow-950' : 'bg-gray-100 text-gray-400'}`}>
-                                      by {song.ownerId}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          {isSelected && <Check className="w-4 h-4 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
                 </div>
 
                 <div className="flex gap-2 pt-2 pb-6">

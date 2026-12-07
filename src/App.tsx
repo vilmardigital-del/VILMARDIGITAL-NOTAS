@@ -1054,6 +1054,9 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
   useEffect(() => {
     setTranspose(initialTranspose);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ top: 0 });
+    }
   }, [initialTranspose, song.id]);
 
   useEffect(() => {
@@ -1904,6 +1907,28 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     toggleKaraokePlayer();
   };
 
+  const edgeTapStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleEdgeNavPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    edgeTapStartRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleEdgeNavClick = (e: React.MouseEvent<HTMLDivElement>, action?: () => void) => {
+    e.stopPropagation();
+    if (!action || isSyncMode || countdownStep !== null) return;
+
+    const start = edgeTapStartRef.current;
+    edgeTapStartRef.current = null;
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) {
+      return;
+    }
+
+    const selectedText = window.getSelection()?.toString().trim();
+    if (selectedText) return;
+
+    action();
+  };
+
   const isKaraokeLayoutActive = isSyncMode || isKaraokePlaying;
 
   return (
@@ -2163,19 +2188,60 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         </div>
       )}
 
-      {/* Área de Conteúdo */}
-      <div 
-        ref={scrollContainerRef}
-        id="song-content-area"
-        onPointerDown={handleSongAreaPointerDown}
-        onClick={handleSongAreaClick}
-        className={`flex-1 overflow-auto bg-gray-50/30 transition-all duration-500 relative ${
-          !isSyncMode && savedTimings.length > 0 ? 'cursor-pointer' : ''
-        }`}
-      >
-        <div className={`mx-auto max-w-5xl px-4 sm:px-8 py-6 md:py-8 columns-1 transition-all duration-300 ${
-          isKaraokeLayoutActive ? 'pb-44' : 'pb-32'
-        }`}>
+      {/* Área de Conteúdo + Zonas Laterais de Troca de Cifra */}
+      <div className="relative flex-1 flex flex-col min-h-0">
+        {!isSyncMode && countdownStep === null && onPrev && (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Cifra anterior"
+            title="Toque na lateral esquerda para cifra anterior"
+            onPointerDown={handleEdgeNavPointerDown}
+            onClick={(e) => handleEdgeNavClick(e, onPrev)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onPrev();
+              }
+            }}
+            className="absolute inset-y-0 left-0 w-12 sm:w-16 z-10 touch-pan-y cursor-pointer select-none flex items-center justify-start pl-1 hover:bg-orange-500/5 active:bg-orange-500/15 transition-colors"
+          >
+            <ChevronLeft className="w-5 h-5 text-orange-500/25 pointer-events-none" />
+          </div>
+        )}
+
+        {!isSyncMode && countdownStep === null && onNext && (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Próxima cifra"
+            title="Toque na lateral direita para próxima cifra"
+            onPointerDown={handleEdgeNavPointerDown}
+            onClick={(e) => handleEdgeNavClick(e, onNext)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onNext();
+              }
+            }}
+            className="absolute inset-y-0 right-0 w-12 sm:w-16 z-10 touch-pan-y cursor-pointer select-none flex items-center justify-end pr-1 hover:bg-orange-500/5 active:bg-orange-500/15 transition-colors"
+          >
+            <ChevronRight className="w-5 h-5 text-orange-500/25 pointer-events-none" />
+          </div>
+        )}
+
+        <div 
+          ref={scrollContainerRef}
+          id="song-content-area"
+          onPointerDown={handleSongAreaPointerDown}
+          onClick={handleSongAreaClick}
+          className={`flex-1 overflow-auto bg-gray-50/30 transition-all duration-500 relative ${
+            !isSyncMode && savedTimings.length > 0 ? 'cursor-pointer' : ''
+          }`}
+        >
+          <div className={`mx-auto max-w-5xl px-6 sm:px-10 py-6 md:py-8 columns-1 transition-all duration-300 ${
+            isKaraokeLayoutActive ? 'pb-44' : 'pb-32'
+          }`}>
           <div className="overflow-x-auto pb-2">
             <div
               style={{
@@ -2357,9 +2423,10 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
             </div>
           </div>
         </div>
+        </div>
       </div>
 
-      {/* Floating Controls Bar (Navigation, Font Size & Hide) on the Bottom Right */}
+      {/* Floating Controls Bar (Font Size & Hide) on the Bottom Right */}
       {!isKaraokePlaying && (
         showControls ? (
           <div 
@@ -2370,32 +2437,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
             onTouchEnd={handleBarTouchEnd}
             className="fixed bottom-6 right-6 flex items-center gap-2.5 p-2 rounded-2xl z-30 animate-in fade-in zoom-in-95 duration-200 max-w-[calc(100vw-32px)] transition-all duration-300 bg-white/95 backdrop-blur-md border border-orange-200 shadow-2xl opacity-100"
           >
-            {/* Playlist Navigation Controls */}
-            {(onPrev || onNext) && (
-              <div className="flex items-center gap-1 rounded-xl p-0.5 shadow-sm transition-all bg-orange-600">
-                <button 
-                  disabled={!onPrev}
-                  onClick={onPrev} 
-                  className="w-8 h-8 flex items-center justify-center text-white disabled:opacity-30 hover:bg-orange-500 rounded-lg transition-all cursor-pointer"
-                  title="Música anterior"
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-                <div className="w-[1px] h-5 bg-orange-400"></div>
-                <button 
-                  disabled={!onNext}
-                  onClick={onNext} 
-                  className="w-8 h-8 flex items-center justify-center text-white disabled:opacity-30 hover:bg-orange-500 rounded-lg transition-all cursor-pointer"
-                  title="Próxima música"
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </button>
-              </div>
-            )}
-
-            {/* Divider between Navigation and Font Size */}
-            {(onPrev || onNext) && <div className="w-[1px] h-6 mx-0.5 bg-orange-200"></div>}
-
             {/* Controle de Tamanho da Fonte */}
             <div className="flex items-center bg-orange-50/90 border border-orange-200/80 rounded-xl p-0.5 shadow-2xs shrink-0">
               <button

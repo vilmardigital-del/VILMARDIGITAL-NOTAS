@@ -2,9 +2,6 @@ export interface SongTiming {
   id: number;
   startTime: number;
   endTime: number;
-  pageStart?: boolean;
-  pageBreak?: boolean;
-  pageNumber?: number;
 }
 
 export const formatSyncTime = (seconds: number): string => {

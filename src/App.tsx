@@ -1102,7 +1102,7 @@ const isChordLine = (line: string) => {
   return chordsCount / wordsCount >= 0.4;
 };
 
-const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, onTimingsSaved, userRole, isMasterAdmin, syncGroupKey = 'master', syncOwnerName = null }: { 
+const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, onTimingsSaved, userRole, isMasterAdmin, syncGroupKey = 'master', syncOwnerName = null, isPlaylistMode = false, hideChords = false, onToggleHideChords }: { 
   song: Song, 
   onClose: () => void,
   onPrev?: () => void,
@@ -1113,7 +1113,10 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   userRole?: 'admin' | 'viewer' | null,
   isMasterAdmin?: boolean,
   syncGroupKey?: string,
-  syncOwnerName?: string | null
+  syncOwnerName?: string | null,
+  isPlaylistMode?: boolean,
+  hideChords?: boolean,
+  onToggleHideChords?: () => void
 }) => {
   const isOnline = useOnlineStatus();
   const [showPlayer, setShowPlayer] = useState(false);
@@ -1325,6 +1328,32 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
   const [savedTimings, setSavedTimings] = useState<SongTiming[]>(() => getScopedSongTimings(song));
   const [isSyncMode, setIsSyncMode] = useState(false);
+  const isLyricsOnlyMode = Boolean(hideChords && !isSyncMode);
+  const lyricsOnlyHiddenIndices = useMemo(() => {
+    if (!isLyricsOnlyMode) return new Set<number>();
+    const hidden = new Set<number>();
+    let lastWasBlankOrHiddenStart = true;
+    displayLines.forEach((rawLine, idx) => {
+      const plain = rawLine.replace(/<[^>]*>/g, '').trim();
+      if (plain.length === 0) {
+        if (lastWasBlankOrHiddenStart) {
+          hidden.add(idx);
+        } else {
+          lastWasBlankOrHiddenStart = true;
+        }
+        return;
+      }
+      const chords = isChordLine(rawLine);
+      const tone = /^Tom:\s*[A-G]/i.test(plain);
+      const instrumental = /^\[(?:Intro|Solo|Instrumental|Interl[uú]dio|Dedilhado|Tab)[^\]]*\]$/i.test(plain);
+      if (chords || tone || instrumental) {
+        hidden.add(idx);
+        return;
+      }
+      lastWasBlankOrHiddenStart = false;
+    });
+    return hidden;
+  }, [isLyricsOnlyMode, displayLines]);
   const [draftTimings, setDraftTimings] = useState<SongTiming[]>([]);
   const [lastMarkedLineId, setLastMarkedLineId] = useState<number | null>(null);
   const lastScrolledPageLineRef = useRef<number | null>(null);
@@ -2225,7 +2254,25 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
               </button>
             )}
 
+            {/* Botão Ocultar Cifra / Somente Letra (no modo Playlist) */}
+            {isPlaylistMode && onToggleHideChords && !isSyncMode && (
+              <button
+                type="button"
+                onClick={onToggleHideChords}
+                className={`h-7 px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
+                  hideChords
+                    ? 'bg-orange-600 text-white border-orange-600'
+                    : 'bg-white hover:bg-orange-50 text-orange-700 border-orange-200'
+                }`}
+                title={hideChords ? 'Mostrar Cifras' : 'Ocultar Cifra (Somente Letra para Cantar)'}
+              >
+                {hideChords ? <Music className="w-3.5 h-3.5" /> : <Mic2 className="w-3.5 h-3.5" />}
+                <span>{hideChords ? 'Ver Cifra' : 'Só Letra'}</span>
+              </button>
+            )}
+
             {/* Controle de Tom */}
+            {!isLyricsOnlyMode && (
             <div className="flex items-center bg-orange-50/90 border border-orange-200/80 rounded-lg p-0.5 shadow-2xs shrink-0">
               <button 
                 onClick={() => handleTranspose(-1)}
@@ -2260,6 +2307,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 </button>
               )}
             </div>
+            )}
 
             {/* Botão de Tela Cheia */}
             <button
@@ -2442,23 +2490,33 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           <div className={`mx-auto max-w-5xl px-6 sm:px-10 py-6 md:py-8 columns-1 transition-all duration-300 ${
             isKaraokeLayoutActive ? 'pb-44' : 'pb-32'
           }`}>
-          <div className="overflow-x-auto pb-2">
+          <div className={isLyricsOnlyMode ? 'pb-2' : 'overflow-x-auto pb-2'}>
             <div
               style={{
                 fontSize: `${fontSize}px`,
-                lineHeight: 1.15,
+                lineHeight: isLyricsOnlyMode ? 1.48 : 1.15,
                 letterSpacing: '0px',
                 textAlign: 'left',
                 tabSize: 4,
                 MozTabSize: 4,
-                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                fontVariantLigatures: 'none'
+                fontFamily: isLyricsOnlyMode
+                  ? 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+                  : 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                fontVariantLigatures: isLyricsOnlyMode ? 'normal' : 'none'
               }}
-              className={`w-max min-w-full whitespace-pre font-mono transition-all text-gray-950 font-bold ${
-                isHtml ? 'rich-text-song [&_.text-chord-orange]:!text-chord-orange [&_.text-chord-orange]:!font-bold' : ''
+              className={`transition-all text-gray-950 ${
+                isLyricsOnlyMode
+                  ? 'w-full max-w-2xl mx-auto whitespace-normal break-words font-sans font-semibold'
+                  : `w-max min-w-full whitespace-pre font-mono font-bold ${
+                      isHtml ? 'rich-text-song [&_.text-chord-orange]:!text-chord-orange [&_.text-chord-orange]:!font-bold' : ''
+                    }`
               }`}
             >
               {displayLines.map((line, i) => {
+                if (isLyricsOnlyMode && lyricsOnlyHiddenIndices.has(i)) {
+                  return null;
+                }
+
                 const plainLine = line.replace(/<[^>]*>/g, '').trim();
                 const isBlank = plainLine.length === 0;
                 const prevPlain = i > 0 ? displayLines[i - 1].replace(/<[^>]*>/g, '').trim() : '';
@@ -2490,7 +2548,15 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   activeLineId === i + 1;
 
                 let lineStyleClass = '';
-                if (isBlank) {
+                if (isLyricsOnlyMode) {
+                  if (isBlank) {
+                    lineStyleClass = 'h-4 min-h-0';
+                  } else if (isSectionHeader) {
+                    lineStyleClass = `${i === 0 ? 'mt-0' : 'mt-4'} mb-1.5 text-orange-700 font-extrabold uppercase tracking-wider text-[0.78em] leading-[1.3]`;
+                  } else {
+                    lineStyleClass = 'text-gray-950 font-semibold mb-1.5 leading-[1.48]';
+                  }
+                } else if (isBlank) {
                   lineStyleClass = prevWasBlank ? 'h-1.5 min-h-0' : 'h-3 min-h-0';
                 } else if (isChords) {
                   const topGap = prevWasBlank || i === 0 ? 'mt-0.5' : 'mt-2.5';
@@ -2515,19 +2581,20 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                       `group text-gray-950 hover:bg-orange-50/90 hover:border-orange-300 border border-transparent rounded-lg px-1.5 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors`;
                   }
                 } else if (!isBlank && !isSyncMode && isSyncable && playbackTiming && (isKaraokePlaying || currentTime > 0)) {
-                  const topGap = prevIsChord ? 'mt-0' : 'mt-0.5';
+                  const topGap = isLyricsOnlyMode ? 'mt-0' : (prevIsChord ? 'mt-0' : 'mt-0.5');
+                  const lyricLeading = isLyricsOnlyMode ? 'leading-[1.48] mb-1.5' : 'leading-[1.16] mb-1';
                   if (isActiveKaraokeLine) {
                     lineStyleClass =
-                      `bg-orange-600 text-white rounded-lg px-2.5 py-0.5 ${topGap} mb-1 leading-[1.16] shadow-sm cursor-pointer transition-colors duration-200`;
+                      `bg-orange-600 text-white rounded-lg px-2.5 py-0.5 ${topGap} ${lyricLeading} shadow-sm cursor-pointer transition-colors duration-200`;
                   } else if (isUpcomingPageTurn) {
                     lineStyleClass =
-                      `bg-amber-50/85 text-gray-950 border border-dashed border-amber-400 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors duration-200`;
+                      `bg-amber-50/85 text-gray-950 border border-dashed border-amber-400 rounded-lg px-2 py-0.5 ${topGap} ${lyricLeading} cursor-pointer transition-colors duration-200`;
                   } else if (isPassedKaraokeLine) {
                     lineStyleClass =
-                      `text-emerald-800/80 bg-emerald-50/60 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors duration-200`;
+                      `text-emerald-800/80 bg-emerald-50/60 rounded-lg px-2 py-0.5 ${topGap} ${lyricLeading} cursor-pointer transition-colors duration-200`;
                   } else {
                     lineStyleClass =
-                      `text-gray-950 hover:bg-orange-50 rounded-lg px-1.5 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors duration-200`;
+                      `text-gray-950 hover:bg-orange-50 rounded-lg px-1.5 py-0.5 ${topGap} ${lyricLeading} cursor-pointer transition-colors duration-200`;
                   }
                 }
 
@@ -2600,6 +2667,12 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 }
 
                 if (isHtml) {
+                  const htmlToRender = isLyricsOnlyMode
+                    ? line
+                        .replace(/<span[^>]*class(?:Name)?=["'][^"']*(?:text-chord-orange|text-orange-600)[^"']*["'][^>]*>[\s\S]*?<\/span>/gi, '')
+                        .replace(/\s{2,}/g, ' ')
+                        .trim()
+                    : transposeHtml(line || '&nbsp;', transpose);
                   return (
                     <div
                       key={i}
@@ -2607,12 +2680,33 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                         lineRefs.current[i] = el;
                       }}
                       onClick={handleLineClick}
-                      className={`relative flex items-center justify-between gap-3 whitespace-pre ${lineStyleClass}`}
+                      className={`relative flex items-center justify-between gap-3 ${
+                        isLyricsOnlyMode ? 'whitespace-normal' : 'whitespace-pre'
+                      } ${lineStyleClass}`}
                     >
                       <span
-                        className="whitespace-pre shrink-0"
-                        dangerouslySetInnerHTML={{ __html: transposeHtml(line || '&nbsp;', transpose) }}
+                        className={isLyricsOnlyMode ? 'whitespace-normal break-words flex-1 min-w-0' : 'whitespace-pre shrink-0'}
+                        dangerouslySetInnerHTML={{ __html: htmlToRender || '&nbsp;' }}
                       />
+                      {renderLineStatusBadge()}
+                    </div>
+                  );
+                }
+
+                if (isLyricsOnlyMode) {
+                  const cleanSingingLine = line.trim().replace(/\s{2,}/g, ' ');
+                  return (
+                    <div
+                      key={i}
+                      ref={(el) => {
+                        lineRefs.current[i] = el;
+                      }}
+                      onClick={handleLineClick}
+                      className={`relative flex items-center justify-between gap-3 whitespace-normal ${lineStyleClass}`}
+                    >
+                      <div className="whitespace-normal break-words flex-1 min-w-0">
+                        {cleanSingingLine}
+                      </div>
                       {renderLineStatusBadge()}
                     </div>
                   );
@@ -2735,6 +2829,23 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
               >
                 {isKaraokePlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 <span>{isKaraokePlaying ? 'Pausar' : 'Player'}</span>
+              </button>
+            )}
+
+            {/* Ocultar Cifra / Somente Letra (modo Playlist) */}
+            {isPlaylistMode && onToggleHideChords && !isSyncMode && (
+              <button
+                type="button"
+                onClick={onToggleHideChords}
+                className={`h-8 px-2.5 flex items-center justify-center gap-1 rounded-lg transition-all cursor-pointer border font-bold text-xs whitespace-nowrap ${
+                  hideChords
+                    ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                    : 'text-orange-700 bg-orange-50 hover:bg-orange-100 border-orange-200 shadow-2xs'
+                }`}
+                title={hideChords ? 'Mostrar Cifras' : 'Ocultar Cifra (Somente Letra para Cantar)'}
+              >
+                {hideChords ? <Music className="w-3.5 h-3.5" /> : <Mic2 className="w-3.5 h-3.5" />}
+                <span>{hideChords ? 'Ver Cifra' : 'Só Letra'}</span>
               </button>
             )}
 
@@ -3834,6 +3945,20 @@ export default function App() {
   const [creatingQuickPlaylist, setCreatingQuickPlaylist] = useState(false);
   const [playlistPickerFeedback, setPlaylistPickerFeedback] = useState<string | null>(null);
   const [currentPlaylistSongIndex, setCurrentPlaylistSongIndex] = useState(0);
+  const [playlistLyricsOnly, setPlaylistLyricsOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cifras_playlist_lyrics_only') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('cifras_playlist_lyrics_only', String(playlistLyricsOnly));
+    } catch {
+      // ignore
+    }
+  }, [playlistLyricsOnly]);
   const playlistSearchRef = useRef<HTMLInputElement>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -7417,12 +7542,46 @@ export default function App() {
               exit={{ opacity: 0, scale: 0.95 }}
               className="p-4"
             >
-              <div className="bg-orange-600 rounded-3xl p-6 mb-8 text-white shadow-xl shadow-orange-100 text-[13px] leading-[3px] h-[60px]">
+              <div className="bg-orange-600 rounded-3xl p-6 mb-4 text-white shadow-xl shadow-orange-100 text-[13px] leading-[3px] h-[60px]">
                 <h2 className="text-[16px] font-bold mb-2">{selectedPlaylist.title}</h2>
                 <p className="opacity-80 flex items-center gap-2">
                   <Calendar className="w-4 h-4" />
                   {selectedPlaylist.date ? new Date(selectedPlaylist.date).toLocaleDateString('pt-BR') : 'Sem data'}
                 </p>
+              </div>
+
+              <div className="mb-5 bg-white border border-orange-200/90 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                    playlistLyricsOnly ? 'bg-orange-600 text-white' : 'bg-orange-50 text-orange-600'
+                  }`}>
+                    <Mic2 className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-extrabold text-gray-900 truncate">
+                      Ocultar Cifra (Somente Letra)
+                    </p>
+                    <p className="text-[11px] text-gray-500 font-medium truncate">
+                      Deixa as músicas da playlist limpas e prontas para cantar
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={playlistLyricsOnly}
+                  onClick={() => setPlaylistLyricsOnly((prev) => !prev)}
+                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    playlistLyricsOnly ? 'bg-orange-600' : 'bg-gray-200'
+                  }`}
+                  title={playlistLyricsOnly ? 'Desativar modo somente letra' : 'Ativar modo somente letra para cantar'}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                      playlistLyricsOnly ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
 
               <div className="flex flex-col gap-3">
@@ -9517,6 +9676,9 @@ export default function App() {
             isMasterAdmin={isMasterAdmin}
             syncGroupKey={syncGroupKey}
             syncOwnerName={syncOwnerName}
+            isPlaylistMode={viewMode === 'view-playlist'}
+            hideChords={viewMode === 'view-playlist' && playlistLyricsOnly}
+            onToggleHideChords={() => setPlaylistLyricsOnly((prev) => !prev)}
             initialTranspose={viewMode === 'view-playlist' && selectedPlaylist ? (selectedPlaylist.transpositions?.[viewingSong.id] || 0) : 0}
             onTransposeChange={(val) => handleTransposeChange(viewingSong.id, val)}
             onTimingsSaved={(songId, timings, ownerKey) => {

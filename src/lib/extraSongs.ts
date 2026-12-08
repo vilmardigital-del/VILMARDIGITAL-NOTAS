@@ -69,6 +69,73 @@ Imaculada, Maria do povo,
           D         D7                   G
 Mãe dos aflitos que estão junto à cruz!`;
 
+const LUGAR_DE_ADORACAO_E_VIDA_CONTENT = `[Intro] G  Em  C  D  (4x)
+
+[Primeira Parte]
+G             C9       G             C9
+Todos esses dias esperei
+G                    C9       G             C9
+Eu vim contando as horas pra chegar
+Em      D/F#         G/B       C9
+E encontrar vocês aqui, amigos e irmãos
+Em      D/F#         G/B       C9
+A semana inteira eu quis estar neste lugar
+
+[Refrão]
+G       D/F#     Em7+   C9
+De adoração e vida, de adoração e vida
+G       D/F#     Am   C
+Lugar de adoração e vida
+
+[Interlúdio] G  Em  C  D
+
+[Segunda Parte]
+G             C9       G             C9
+Cada passo Ele me ordenou
+G             C9       G             C9/E
+Em boa companhia devo andar
+Em      D/F#         G/B       C9
+E fugir da ocasião que me faz errar
+Em      D/F#         G/B       C9
+E por isso eu vim buscar a paz neste lugar
+
+[Refrão]
+G       D/F#     Em7+   C9
+De adoração e vida, de adoração e vida
+G       D/F#     Em
+Lugar de adoração e vida
+
+[Solo] Em  C  Em  C  Am  Em  D/F#
+
+[Ponte]
+G                D/G
+Quem é que vai trilhar este caminho? (Eu vou)
+C
+Quem é que vai seguir a Jesus Cristo? (Eu vou)
+Em                   D                 C
+Quem é que tem coragem de dizer que: "Sim, contigo eu vou"
+
+G                D/G
+Quem é que vai trilhar este caminho? (Eu vou)
+C
+Quem é que vai seguir a Jesus Cristo? (Eu vou)
+Em                   D                 C   Em  D/F#
+Quem é que tem coragem de dizer que: "Sim, contigo eu vou"
+
+[Refrão]
+G       D/F#     Em   C
+De adoração e vida, de adoração e vida
+G       D/F#     Am   C
+Lugar de adoração e vida
+
+[Refrão Final]
+A       E        F#m   D
+Adoração e vida, adoração e vida
+A       E        D
+Lugar de adoração e vida
+A       E        D    A
+Lugar de adoração e vida`;
+
 export const EXTRA_SONGS: SeedSongDefinition[] = [
   {
     docId: 'seed_entrada_imaculada_maria_de_deus',
@@ -353,5 +420,21 @@ F7M            G
 Vem, Espírito Santo, vem
 
 [Final] Am  G/B  C9  Am  G  F7M  Am9`
+  },
+  {
+    docId: 'seed_entrada_lugar_de_adoracao_e_vida',
+    title: 'Lugar de Adoração e Vida',
+    artist: 'Ministério Adoração e Vida',
+    category: 'Entrada',
+    youtubeUrl: 'https://www.youtube.com/watch?v=bgJC_zpRPgM',
+    content: LUGAR_DE_ADORACAO_E_VIDA_CONTENT
+  },
+  {
+    docId: 'seed_louvor_lugar_de_adoracao_e_vida',
+    title: 'Lugar de Adoração e Vida',
+    artist: 'Ministério Adoração e Vida',
+    category: 'Louvor',
+    youtubeUrl: 'https://www.youtube.com/watch?v=bgJC_zpRPgM',
+    content: LUGAR_DE_ADORACAO_E_VIDA_CONTENT
   }
 ];

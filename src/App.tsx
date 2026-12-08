@@ -57,6 +57,7 @@ import {
   Check,
   X,
   Youtube,
+  Mail,
   Minus,
   FileText,
   Lock,
@@ -503,9 +504,31 @@ const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onU
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(false);
+  const [showRequestAccessModal, setShowRequestAccessModal] = useState(false);
+  const [requestName, setRequestName] = useState('');
+  const [requestGroup, setRequestGroup] = useState('');
+  const [requestContact, setRequestContact] = useState('');
+  const [requestEmailSentNotice, setRequestEmailSentNotice] = useState(false);
   const adminUsername = 'Vilmardigital';
   const adminPassword = '4526';
   const userPasswordDefault = '7946';
+  const ownerEmail = 'vilmardigital@gmail.com';
+
+  const buildRequestMailtoUrl = () => {
+    const subject = encodeURIComponent('Solicitação de Acesso - catoliCifras');
+    const body = encodeURIComponent(
+      `Olá! Estou acessando o catoliCifras pela primeira vez e gostaria de solicitar meu acesso.\n\n` +
+      `Nome: ${requestName.trim() || '(não informado)'}\n` +
+      `Paróquia / Grupo: ${requestGroup.trim() || '(não informado)'}\n` +
+      `E-mail / Contato: ${requestContact.trim() || '(não informado)'}`
+    );
+    return `mailto:${ownerEmail}?subject=${subject}&body=${body}`;
+  };
+
+  const handleOpenRequestEmail = () => {
+    window.location.href = buildRequestMailtoUrl();
+    setRequestEmailSentNotice(true);
+  };
 
   const banners = useMemo(() => {
     return (massaPhotos || []).filter(p => p.isBanner === true);
@@ -789,6 +812,18 @@ const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onU
           <div className="pt-2 border-t border-emerald-100/80 space-y-2">
             <button
               type="button"
+              onClick={() => {
+                setRequestEmailSentNotice(false);
+                setShowRequestAccessModal(true);
+              }}
+              className="w-full py-2 px-3 rounded-xl bg-orange-50 hover:bg-orange-100/80 border border-orange-200 text-orange-800 font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Mail className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+              <span>Primeiro acesso? Solicitar acesso por e-mail</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onOpenGuide}
               className="w-full py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 text-emerald-900 font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
@@ -812,6 +847,108 @@ const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onU
       <div className="flex flex-col items-center gap-2 text-zinc-500 text-[10px] font-bold select-none mt-auto mb-1 shrink-0">
         <div>© 2026 catoliCifras • Versão 2.4</div>
       </div>
+
+      {/* Modal: Solicitar Acesso via E-mail */}
+      {showRequestAccessModal && (
+        <div
+          className="fixed inset-0 bg-black/55 backdrop-blur-sm z-50 flex items-center justify-center p-4 text-left"
+          onClick={() => setShowRequestAccessModal(false)}
+        >
+          <motion.div
+            initial={{ scale: 0.94, opacity: 0, y: 12 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-orange-100 overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-gradient-to-r from-orange-600 to-orange-500 text-white flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                  <Mail className="w-5 h-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-black text-base tracking-tight leading-tight">
+                    Solicitar Acesso
+                  </h3>
+                  <p className="text-xs text-orange-100 font-medium truncate mt-0.5">
+                    Envie sua solicitação ao administrador
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRequestAccessModal(false)}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0"
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-gray-600 leading-relaxed">
+                Preencha seus dados abaixo e clique em solicitar para enviar sua solicitação de acesso por e-mail ao administrador.
+              </p>
+
+              <div className="space-y-1">
+                <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500">
+                  Seu Nome
+                </label>
+                <input
+                  type="text"
+                  value={requestName}
+                  onChange={(e) => setRequestName(e.target.value)}
+                  placeholder="Ex: Maria Silva"
+                  className="w-full bg-orange-50/40 border border-orange-200 rounded-xl px-3.5 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500">
+                  Paróquia / Grupo de Oração (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={requestGroup}
+                  onChange={(e) => setRequestGroup(e.target.value)}
+                  placeholder="Ex: Ministério de Música São José"
+                  className="w-full bg-orange-50/40 border border-orange-200 rounded-xl px-3.5 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500">
+                  Seu E-mail ou WhatsApp para retorno
+                </label>
+                <input
+                  type="text"
+                  value={requestContact}
+                  onChange={(e) => setRequestContact(e.target.value)}
+                  placeholder="Ex: seuemail@gmail.com ou (11) 99999-9999"
+                  className="w-full bg-orange-50/40 border border-orange-200 rounded-xl px-3.5 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                />
+              </div>
+
+              {requestEmailSentNotice && (
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-2">
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>Seu aplicativo de e-mail foi aberto para enviar a solicitação ao administrador.</span>
+                </div>
+              )}
+
+              <div className="pt-2 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenRequestEmail}
+                  className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs uppercase tracking-wider shadow-md shadow-orange-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>Solicitar Acesso por E-mail</span>
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
     </div>
   );
 };
@@ -3809,7 +3946,7 @@ export default function App() {
         !snapshot.metadata.fromCache &&
         typeof navigator !== 'undefined' &&
         navigator.onLine &&
-        localStorage.getItem('extra_songs_seeded_v5') !== 'done'
+        localStorage.getItem('extra_songs_seeded_v6') !== 'done'
       ) {
         extraSongsSeedStarted = true;
         (async () => {
@@ -3854,7 +3991,7 @@ export default function App() {
                 });
               }
             }
-            localStorage.setItem('extra_songs_seeded_v5', 'done');
+            localStorage.setItem('extra_songs_seeded_v6', 'done');
           } catch (seedErr) {
             console.error('Erro ao adicionar cifras extras:', seedErr);
             extraSongsSeedStarted = false;

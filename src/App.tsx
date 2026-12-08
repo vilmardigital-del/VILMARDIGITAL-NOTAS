@@ -1335,6 +1335,21 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
   const [savedTimings, setSavedTimings] = useState<SongTiming[]>(() => getScopedSongTimings(song));
   const [isSyncMode, setIsSyncMode] = useState(false);
+  const [syncStyle, setSyncStyle] = useState<'page' | 'phrase'>('page');
+  const [computedPages, setComputedPages] = useState<Array<{
+    pageNumber: number;
+    lineIds: number[];
+    firstLineId: number;
+    lastLineId: number;
+    scrollTop: number;
+  }>>([]);
+  const [pageSyncCheckpoints, setPageSyncCheckpoints] = useState<Array<{
+    lineId: number;
+    time: number;
+    pageNumber: number;
+    kind: 'start' | 'turn' | 'end';
+  }>>([]);
+  const lastScrolledPageLineRef = useRef<number | null>(null);
   const [draftTimings, setDraftTimings] = useState<SongTiming[]>([]);
   const [lastMarkedLineId, setLastMarkedLineId] = useState<number | null>(null);
   const [savingTimings, setSavingTimings] = useState(false);
@@ -1409,7 +1424,9 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     setSavedTimings(getScopedSongTimings(song));
     setIsSyncMode(false);
     setDraftTimings([]);
+    setPageSyncCheckpoints([]);
     setLastMarkedLineId(null);
+    lastScrolledPageLineRef.current = null;
     setIsKaraokePlaying(false);
     setCurrentTime(0);
     localClockRunningRef.current = false;
@@ -1656,38 +1673,304 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
   const activeLineId = activePlaybackTiming?.id ?? null;
 
-  // Auto-scroll suave para a frase ativa no modo Player
+  const isPageSyncedPlayback = useMemo(
+    () => savedTimings.some((t) => Boolean(t.pageBreak || t.pageStart)),
+    [savedTimings]
+  );
+
+  // Auto-scroll suave: por página (quando sincronizado por páginas) ou por frase (modo clássico)
   useEffect(() => {
-    if (!isKaraokePlaying || activeLineId === null) return;
+    if (!isKaraokePlaying || activeLineId === null) {
+      if (!isKaraokePlaying && currentTime <= 0.1) {
+        lastScrolledPageLineRef.current = null;
+      }
+      return;
+    }
+
     const el = lineRefs.current[activeLineId];
-    if (el) {
+    if (!el) return;
+
+    if (isPageSyncedPlayback) {
+      const isFirstSongLine = savedTimings[0]?.id === activeLineId;
+      if ((activePlaybackTiming?.pageStart || isFirstSongLine) && lastScrolledPageLineRef.current !== activeLineId) {
+        lastScrolledPageLineRef.current = activeLineId;
+        const container = scrollContainerRef.current;
+        if (container) {
+          if (isFirstSongLine) {
+            container.scrollTo({ top: 0, behavior: 'smooth' });
+          } else {
+            const cRect = container.getBoundingClientRect();
+            const eRect = el.getBoundingClientRect();
+            const targetTop = Math.max(0, eRect.top - cRect.top + container.scrollTop - 44);
+            container.scrollTo({ top: targetTop, behavior: 'smooth' });
+          }
+        }
+      }
+    } else {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [activeLineId, isKaraokePlaying]);
+  }, [activeLineId, isKaraokePlaying, isPageSyncedPlayback, activePlaybackTiming, savedTimings, currentTime]);
+
+  const measureSyncPages = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container || syncableLineIndices.length === 0) {
+      setComputedPages([]);
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const usableHeight = Math.max(200, container.clientHeight - 135);
+    const currentScrollTop = container.scrollTop;
+
+    const pages: Array<{
+      pageNumber: number;
+      lineIds: number[];
+      firstLineId: number;
+      lastLineId: number;
+      scrollTop: number;
+    }> = [];
+    let currentLines: number[] = [];
+    let currentPageStartTop = 0;
+
+    syncableLineIndices.forEach((lineId, idx) => {
+      const el = lineRefs.current[lineId];
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const lineTop = rect.top - containerRect.top + currentScrollTop;
+      const lineBottom = rect.bottom - containerRect.top + currentScrollTop;
+
+      if (idx === 0) {
+        currentPageStartTop = Math.max(0, lineTop - 44);
+        currentLines = [lineId];
+        return;
+      }
+
+      if (lineBottom - currentPageStartTop <= usableHeight || currentLines.length === 0) {
+        currentLines.push(lineId);
+      } else {
+        pages.push({
+          pageNumber: pages.length + 1,
+          lineIds: currentLines,
+          firstLineId: currentLines[0],
+          lastLineId: currentLines[currentLines.length - 1],
+          scrollTop: Math.max(0, Math.round(currentPageStartTop))
+        });
+        currentPageStartTop = Math.max(0, lineTop - 44);
+        currentLines = [lineId];
+      }
+    });
+
+    if (currentLines.length > 0) {
+      pages.push({
+        pageNumber: pages.length + 1,
+        lineIds: currentLines,
+        firstLineId: currentLines[0],
+        lastLineId: currentLines[currentLines.length - 1],
+        scrollTop: Math.max(0, Math.round(currentPageStartTop))
+      });
+    }
+
+    setComputedPages(pages);
+  }, [syncableLineIndices]);
+
+  useEffect(() => {
+    if (!isSyncMode || syncStyle !== 'page') return;
+    if (pageSyncCheckpoints.length > 0) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      measureSyncPages();
+    });
+
+    const container = scrollContainerRef.current;
+    let observer: ResizeObserver | null = null;
+    if (container && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        if (pageSyncCheckpoints.length === 0) {
+          measureSyncPages();
+        }
+      });
+      observer.observe(container);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+    };
+  }, [isSyncMode, syncStyle, fontSize, showPlayer, displayLines, pageSyncCheckpoints.length, measureSyncPages]);
+
+  const buildPageTimingsFromCheckpoints = useCallback(
+    (
+      pages: Array<{
+        pageNumber: number;
+        lineIds: number[];
+        firstLineId: number;
+        lastLineId: number;
+        scrollTop: number;
+      }>,
+      checkpoints: Array<{
+        lineId: number;
+        time: number;
+        pageNumber: number;
+        kind: 'start' | 'turn' | 'end';
+      }>
+    ): SongTiming[] => {
+      if (pages.length === 0 || checkpoints.length === 0) return [];
+      const result: SongTiming[] = [];
+
+      if (checkpoints.length === 1) {
+        const startT = Number(Math.max(0, checkpoints[0].time).toFixed(2));
+        result.push({
+          id: pages[0].firstLineId,
+          startTime: startT,
+          endTime: Number((startT + 4.0).toFixed(2)),
+          pageStart: false,
+          pageBreak: false,
+          pageNumber: 1
+        });
+        return result;
+      }
+
+      const completedPageCount = Math.min(pages.length, checkpoints.length - 1);
+      for (let p = 0; p < completedPageCount; p++) {
+        const page = pages[p];
+        const lines = page.lineIds;
+        if (lines.length === 0) continue;
+
+        const startT = Number(Math.max(0, checkpoints[p].time).toFixed(2));
+        const endT = Number(Math.max(startT + 0.5, checkpoints[p + 1].time).toFixed(2));
+        const hasNextPage = p < pages.length - 1;
+
+        if (lines.length === 1) {
+          result.push({
+            id: lines[0],
+            startTime: startT,
+            endTime: endT,
+            pageStart: p > 0,
+            pageBreak: hasNextPage,
+            pageNumber: page.pageNumber
+          });
+          continue;
+        }
+
+        const totalDur = endT - startT;
+        const turnDur = Math.min(3.5, Math.max(0.9, totalDur / lines.length));
+        const bodyEnd = Math.max(startT + 0.25, endT - turnDur);
+        const bodyCount = lines.length - 1;
+        const step = (bodyEnd - startT) / bodyCount;
+
+        for (let j = 0; j < bodyCount; j++) {
+          const s = Number((startT + j * step).toFixed(2));
+          const e = Number((startT + (j + 1) * step).toFixed(2));
+          result.push({
+            id: lines[j],
+            startTime: s,
+            endTime: Math.max(s + 0.1, e),
+            pageStart: p > 0 && j === 0,
+            pageBreak: false,
+            pageNumber: page.pageNumber
+          });
+        }
+
+        const lastLineId = lines[lines.length - 1];
+        result.push({
+          id: lastLineId,
+          startTime: Number(bodyEnd.toFixed(2)),
+          endTime: endT,
+          pageStart: false,
+          pageBreak: hasNextPage,
+          pageNumber: page.pageNumber
+        });
+      }
+
+      return result;
+    },
+    []
+  );
+
+  const expectedPageTarget = useMemo(() => {
+    if (syncStyle !== 'page' || computedPages.length === 0) return null;
+    const stepIndex = pageSyncCheckpoints.length;
+    if (stepIndex === 0) {
+      return {
+        lineId: computedPages[0].firstLineId,
+        pageNumber: 1,
+        kind: 'start' as const
+      };
+    }
+    if (stepIndex <= computedPages.length) {
+      const pageIdx = stepIndex - 1;
+      const page = computedPages[pageIdx];
+      const hasNextPage = pageIdx < computedPages.length - 1;
+      return {
+        lineId: page.lastLineId,
+        pageNumber: page.pageNumber,
+        kind: (hasNextPage ? 'turn' : 'end') as 'turn' | 'end'
+      };
+    }
+    return null;
+  }, [syncStyle, computedPages, pageSyncCheckpoints.length]);
+
+  const checkpointByLineId = useMemo(() => {
+    const map = new Map<number, { lineId: number; time: number; pageNumber: number; kind: 'start' | 'turn' | 'end' }>();
+    pageSyncCheckpoints.forEach((cp) => {
+      map.set(cp.lineId, cp);
+    });
+    return map;
+  }, [pageSyncCheckpoints]);
+
+  const pageBreakLineMap = useMemo(() => {
+    const map = new Map<number, number>();
+    computedPages.forEach((p, idx) => {
+      if (idx < computedPages.length - 1) {
+        map.set(p.lastLineId, p.pageNumber);
+      }
+    });
+    return map;
+  }, [computedPages]);
+
+  const allPagesMarked =
+    syncStyle === 'page' &&
+    computedPages.length > 0 &&
+    pageSyncCheckpoints.length >= computedPages.length + 1;
 
   const nextUnmarkedLineId = useMemo(() => {
+    if (syncStyle === 'page') {
+      return expectedPageTarget?.lineId ?? null;
+    }
     for (const idx of syncableLineIndices) {
       if (!draftTimingMap.has(idx)) {
         return idx;
       }
     }
     return null;
-  }, [syncableLineIndices, draftTimingMap]);
+  }, [syncStyle, expectedPageTarget, syncableLineIndices, draftTimingMap]);
 
   const markedCountInSync = useMemo(() => {
+    if (syncStyle === 'page') {
+      return pageSyncCheckpoints.length;
+    }
     return syncableLineIndices.filter((idx) => draftTimingMap.has(idx)).length;
-  }, [syncableLineIndices, draftTimingMap]);
+  }, [syncStyle, pageSyncCheckpoints.length, syncableLineIndices, draftTimingMap]);
 
-  const allPhrasesMarked = syncableLineIndices.length > 0 && markedCountInSync === syncableLineIndices.length;
+  const allPhrasesMarked =
+    syncStyle === 'page'
+      ? allPagesMarked
+      : syncableLineIndices.length > 0 && markedCountInSync === syncableLineIndices.length;
 
   const enterSyncMode = () => {
     clearCountdownTimers();
     setIsKaraokePlaying(false);
     pauseLocalClock();
     setSyncNotice(null);
-    setDraftTimings(savedTimings.length > 0 ? [...savedTimings].sort((a, b) => a.id - b.id) : []);
+    const hasExistingPhraseOnly =
+      savedTimings.length > 0 && !savedTimings.some((t) => Boolean(t.pageBreak || t.pageStart));
+    setSyncStyle(hasExistingPhraseOnly ? 'phrase' : 'page');
+    setPageSyncCheckpoints([]);
+    setDraftTimings(hasExistingPhraseOnly ? [...savedTimings].sort((a, b) => a.id - b.id) : []);
     setLastMarkedLineId(null);
     setIsSyncMode(true);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ top: 0 });
+    }
     if (youtubeVideoId) {
       setShowPlayer(true);
     }
@@ -1696,11 +1979,83 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   const exitSyncMode = () => {
     clearCountdownTimers();
     setIsSyncMode(false);
+    setPageSyncCheckpoints([]);
     pauseLocalClock();
     resetLocalClock(0);
   };
 
+  const markPageCheckpoint = useCallback(
+    (explicitLineId?: number) => {
+      if (!expectedPageTarget) return;
+      if (typeof explicitLineId === 'number' && explicitLineId !== expectedPageTarget.lineId) {
+        return;
+      }
+
+      if (showPlayer && ytReady && ytPlayerRef.current && !ytIsPlaying) {
+        try {
+          ytPlayerRef.current.playVideo();
+        } catch {
+          // ignore
+        }
+      } else if ((!showPlayer || !ytReady || ytApiFailed) && !localClockRunningRef.current) {
+        startLocalClock(currentTimeRef.current);
+      }
+
+      const rawNow = Number(Math.max(0, getAccurateTime()).toFixed(2));
+      const lastCp = pageSyncCheckpoints[pageSyncCheckpoints.length - 1];
+      const safeNow = lastCp ? Number(Math.max(lastCp.time + 0.35, rawNow).toFixed(2)) : rawNow;
+
+      const nextCheckpoints = [
+        ...pageSyncCheckpoints,
+        {
+          lineId: expectedPageTarget.lineId,
+          time: safeNow,
+          pageNumber: expectedPageTarget.pageNumber,
+          kind: expectedPageTarget.kind
+        }
+      ];
+
+      setPageSyncCheckpoints(nextCheckpoints);
+      setDraftTimings(buildPageTimingsFromCheckpoints(computedPages, nextCheckpoints));
+      setLastMarkedLineId(expectedPageTarget.lineId);
+
+      if (expectedPageTarget.kind === 'turn') {
+        const nextPage = computedPages[expectedPageTarget.pageNumber];
+        if (nextPage && scrollContainerRef.current) {
+          window.setTimeout(() => {
+            scrollContainerRef.current?.scrollTo({
+              top: nextPage.scrollTop,
+              behavior: 'smooth'
+            });
+          }, 50);
+        }
+      } else if (expectedPageTarget.kind === 'end') {
+        setSyncNotice({
+          type: 'success',
+          text: 'Todas as páginas marcadas! Clique em Salvar para finalizar.'
+        });
+      }
+    },
+    [
+      expectedPageTarget,
+      showPlayer,
+      ytReady,
+      ytIsPlaying,
+      ytApiFailed,
+      getAccurateTime,
+      startLocalClock,
+      pageSyncCheckpoints,
+      computedPages,
+      buildPageTimingsFromCheckpoints
+    ]
+  );
+
   const markPhrase = useCallback((explicitLineId?: number) => {
+    if (syncStyle === 'page') {
+      markPageCheckpoint(explicitLineId);
+      return;
+    }
+
     const targetId = typeof explicitLineId === 'number' ? explicitLineId : nextUnmarkedLineId;
     if (targetId === null || targetId === undefined) return;
 
@@ -1765,9 +2120,26 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }, 60);
-  }, [nextUnmarkedLineId, showPlayer, ytReady, ytIsPlaying, ytApiFailed, getAccurateTime, startLocalClock, syncableLineIndices]);
+  }, [syncStyle, markPageCheckpoint, nextUnmarkedLineId, showPlayer, ytReady, ytIsPlaying, ytApiFailed, getAccurateTime, startLocalClock, syncableLineIndices]);
 
   const undoLastMark = () => {
+    if (syncStyle === 'page') {
+      if (pageSyncCheckpoints.length === 0) return;
+      const nextCheckpoints = pageSyncCheckpoints.slice(0, -1);
+      setPageSyncCheckpoints(nextCheckpoints);
+      setDraftTimings(buildPageTimingsFromCheckpoints(computedPages, nextCheckpoints));
+      setSyncNotice(null);
+      const activePageIdx = Math.max(0, Math.min(computedPages.length - 1, nextCheckpoints.length - 1));
+      const targetPage = computedPages[activePageIdx];
+      if (targetPage && scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTo({
+          top: nextCheckpoints.length === 0 ? 0 : targetPage.scrollTop,
+          behavior: 'smooth'
+        });
+      }
+      return;
+    }
+
     setDraftTimings((prev) => {
       if (prev.length === 0) return prev;
       let targetToRemoveId = lastMarkedLineId;
@@ -1789,7 +2161,9 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
   const resetSyncTimings = () => {
     setDraftTimings([]);
+    setPageSyncCheckpoints([]);
     setLastMarkedLineId(null);
+    setSyncNotice(null);
     resetLocalClock(0);
     if (showPlayer && ytReady && ytPlayerRef.current && typeof ytPlayerRef.current.seekTo === 'function') {
       try {
@@ -1804,6 +2178,14 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   };
 
   const saveSyncTimings = async () => {
+    if (syncStyle === 'page' && !allPagesMarked) {
+      setSyncNotice({
+        type: 'error',
+        text: 'Conclua a marcação até a última frase da última página antes de salvar.'
+      });
+      return;
+    }
+
     if (draftTimings.length === 0) {
       setSyncNotice({ type: 'error', text: 'Marque pelo menos uma frase antes de salvar.' });
       return;
@@ -1815,9 +2197,16 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         const nextItem = arr[idx + 1];
         const safeStart = Number(Math.max(0, item.startTime).toFixed(2));
         const safeEnd = nextItem
-          ? Number(Math.max(safeStart + 0.25, nextItem.startTime).toFixed(2))
-          : Number(Math.max(safeStart + 4.0, item.endTime).toFixed(2));
-        return { id: item.id, startTime: safeStart, endTime: safeEnd };
+          ? Number(Math.max(safeStart + 0.1, nextItem.startTime).toFixed(2))
+          : Number(Math.max(safeStart + 0.5, item.endTime).toFixed(2));
+        return {
+          id: item.id,
+          startTime: safeStart,
+          endTime: safeEnd,
+          ...(item.pageStart ? { pageStart: true } : {}),
+          ...(item.pageBreak ? { pageBreak: true } : {}),
+          ...(typeof item.pageNumber === 'number' ? { pageNumber: item.pageNumber } : {})
+        };
       });
 
     setSavingTimings(true);
@@ -1836,6 +2225,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       setSavedTimings(sorted);
       onTimingsSaved?.(song.id, sorted, activeOwnerKey);
       setIsSyncMode(false);
+      setPageSyncCheckpoints([]);
+      lastScrolledPageLineRef.current = null;
       pauseLocalClock();
       resetLocalClock(0);
       if (showPlayer && ytReady && ytPlayerRef.current) {
@@ -1859,7 +2250,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     }
   };
 
-  // Atalho de teclado (Espaço) para marcar frases rapidamente no desktop durante a sincronização
+  // Atalho de teclado (Espaço) para marcar frases/páginas rapidamente no desktop durante a sincronização
   useEffect(() => {
     if (!isSyncMode) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -2219,12 +2610,97 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       {/* Barra de Sincronização Estilo Karaokê */}
       {isSyncMode && (
         <div className="bg-orange-50/95 border-b border-orange-200 px-3 sm:px-5 py-2.5 z-20 shadow-xs">
-          <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-mono tabular-nums text-xs font-extrabold bg-white text-orange-700 border border-orange-200 px-2 py-1 rounded-lg">
-                  {formatSyncTime(currentTime)}
-                </span>
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+              {/* Alternador de Estilo: Por Páginas vs Por Frases */}
+              <div className="flex items-center bg-white border border-orange-200 rounded-xl p-0.5 shadow-2xs shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (syncStyle === 'page') return;
+                    setSyncStyle('page');
+                    setDraftTimings([]);
+                    setPageSyncCheckpoints([]);
+                    setLastMarkedLineId(null);
+                    setSyncNotice(null);
+                    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                    syncStyle === 'page'
+                      ? 'bg-orange-600 text-white shadow-2xs'
+                      : 'text-gray-600 hover:text-orange-700'
+                  }`}
+                >
+                  Por Páginas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (syncStyle === 'phrase') return;
+                    setSyncStyle('phrase');
+                    setDraftTimings([]);
+                    setPageSyncCheckpoints([]);
+                    setLastMarkedLineId(null);
+                    setSyncNotice(null);
+                    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                    syncStyle === 'phrase'
+                      ? 'bg-orange-600 text-white shadow-2xs'
+                      : 'text-gray-600 hover:text-orange-700'
+                  }`}
+                >
+                  Por Frases
+                </button>
+              </div>
+
+              <span className="font-mono tabular-nums text-xs font-extrabold bg-white text-orange-700 border border-orange-200 px-2 py-1 rounded-lg">
+                {formatSyncTime(currentTime)}
+              </span>
+
+              {syncStyle === 'page' ? (
+                <div className="flex items-center gap-2 flex-wrap text-xs text-gray-800 font-bold leading-tight">
+                  <span>
+                    {computedPages.length} {computedPages.length === 1 ? 'página' : 'páginas'} •{' '}
+                    {Math.min(pageSyncCheckpoints.length, computedPages.length + 1)}/
+                    {computedPages.length + 1} marcações
+                  </span>
+                  <div className="inline-flex items-center bg-white border border-orange-200 rounded-lg px-1 py-0.5 gap-1">
+                    <button
+                      type="button"
+                      disabled={pageSyncCheckpoints.length > 0}
+                      onClick={() => setFontSize((prev) => Math.max(14, prev - 1))}
+                      className="w-5 h-5 flex items-center justify-center rounded hover:bg-orange-50 disabled:opacity-40 text-gray-700 font-black text-[10px] cursor-pointer"
+                      title="Diminuir tamanho da letra (ajusta páginas)"
+                    >
+                      A-
+                    </button>
+                    <span className="text-[10px] font-black text-orange-700 tabular-nums">
+                      tam. {fontSize}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={pageSyncCheckpoints.length > 0}
+                      onClick={() => setFontSize((prev) => Math.min(36, prev + 1))}
+                      className="w-5 h-5 flex items-center justify-center rounded hover:bg-orange-50 disabled:opacity-40 text-gray-700 font-black text-[10px] cursor-pointer"
+                      title="Aumentar tamanho da letra (ajusta páginas)"
+                    >
+                      A+
+                    </button>
+                  </div>
+                  <span className="hidden lg:inline text-orange-800 font-semibold">
+                    {expectedPageTarget?.kind === 'start'
+                      ? 'Conte 1-4 e aperte na 1ª frase da letra'
+                      : expectedPageTarget?.kind === 'turn'
+                        ? `Cante a pág. ${expectedPageTarget.pageNumber} e aperte na última frase marcada para subir`
+                        : expectedPageTarget?.kind === 'end'
+                          ? `Cante a pág. ${expectedPageTarget.pageNumber} e aperte na última frase para concluir`
+                          : allPagesMarked
+                            ? 'Todas as páginas sincronizadas! Clique em Salvar.'
+                            : 'Calculando páginas da cifra...'}
+                  </span>
+                </div>
+              ) : (
                 <div className="text-xs text-gray-800 font-bold leading-tight">
                   <span>
                     {markedCountInSync} de {syncableLineIndices.length} frases marcadas
@@ -2233,7 +2709,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                     Dê play no vídeo e aperte em cada frase (ou Espaço) conforme a música toca.
                   </span>
                 </div>
-              </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
@@ -2265,9 +2741,27 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 </button>
               )}
 
+              {syncStyle === 'page' && expectedPageTarget && (
+                <button
+                  type="button"
+                  onClick={() => markPageCheckpoint()}
+                  className="min-h-[40px] px-3.5 py-1.5 flex items-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-extrabold text-xs shadow-sm active:scale-95 cursor-pointer transition-all whitespace-nowrap"
+                  title="Marcar frase atual e avançar página"
+                >
+                  <ChevronUp className="w-4 h-4" />
+                  <span>
+                    {expectedPageTarget.kind === 'start'
+                      ? 'Iniciar (1ª Frase)'
+                      : expectedPageTarget.kind === 'turn'
+                        ? `Subir p/ Pág. ${expectedPageTarget.pageNumber + 1}`
+                        : 'Finalizar Última Frase'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
-                disabled={draftTimings.length === 0}
+                disabled={syncStyle === 'page' ? pageSyncCheckpoints.length === 0 : draftTimings.length === 0}
                 onClick={undoLastMark}
                 className="min-h-[40px] px-3 py-1.5 flex items-center gap-1.5 rounded-xl bg-white hover:bg-gray-50 disabled:opacity-40 text-gray-700 border border-gray-200 font-bold text-xs cursor-pointer transition-colors"
                 title="Desfazer última marcação"
@@ -2287,7 +2781,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
               <button
                 type="button"
-                disabled={savingTimings || draftTimings.length === 0}
+                disabled={savingTimings || (syncStyle === 'page' ? !allPagesMarked : draftTimings.length === 0)}
                 onClick={saveSyncTimings}
                 className={`min-h-[44px] px-4 py-2 flex items-center gap-1.5 rounded-xl font-extrabold text-xs sm:text-sm shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                   allPhrasesMarked
@@ -2409,9 +2903,16 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
                 const isSyncable = isSyncableLyricLine(line, isChordLine);
                 const draftTiming = isSyncMode ? draftTimingMap.get(i) : undefined;
+                const pageCheckpoint = isSyncMode && syncStyle === 'page' ? checkpointByLineId.get(i) : undefined;
+                const futurePageTurnNumber = isSyncMode && syncStyle === 'page' ? pageBreakLineMap.get(i) : undefined;
                 const playbackTiming = !isSyncMode ? savedTimingMap.get(i) : undefined;
                 const isNextSyncTarget = isSyncMode && nextUnmarkedLineId === i;
                 const isActiveKaraokeLine = !isSyncMode && activeLineId === i;
+                const isPageTurnWarningPlayback =
+                  !isSyncMode &&
+                  Boolean(playbackTiming?.pageBreak) &&
+                  (isKaraokePlaying || currentTime > 0);
+                const isActivePageTurnWarning = isActiveKaraokeLine && Boolean(playbackTiming?.pageBreak);
                 const isPassedKaraokeLine =
                   !isSyncMode &&
                   Boolean(playbackTiming) &&
@@ -2442,7 +2943,21 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
                 if (!isBlank && isSyncMode && isSyncable) {
                   const topGap = prevIsChord ? 'mt-0' : 'mt-0.5';
-                  if (draftTiming) {
+                  if (syncStyle === 'page') {
+                    if (pageCheckpoint) {
+                      lineStyleClass =
+                        `bg-emerald-50 text-emerald-950 border border-emerald-300 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors`;
+                    } else if (isNextSyncTarget) {
+                      lineStyleClass =
+                        `bg-amber-50 text-gray-950 border-2 border-orange-500 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer shadow-sm transition-colors`;
+                    } else if (futurePageTurnNumber !== undefined) {
+                      lineStyleClass =
+                        `bg-orange-50/60 text-gray-950 border border-dashed border-orange-300 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] transition-colors`;
+                    } else {
+                      lineStyleClass =
+                        `text-gray-900 rounded-lg px-1.5 py-0.5 ${topGap} mb-1 leading-[1.16] transition-colors`;
+                    }
+                  } else if (draftTiming) {
                     lineStyleClass =
                       `bg-emerald-50 text-emerald-950 border border-emerald-300 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors`;
                   } else if (isNextSyncTarget) {
@@ -2454,12 +2969,18 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   }
                 } else if (!isBlank && !isSyncMode && isSyncable && playbackTiming && (isKaraokePlaying || currentTime > 0)) {
                   const topGap = prevIsChord ? 'mt-0' : 'mt-0.5';
-                  if (isActiveKaraokeLine) {
+                  if (isActivePageTurnWarning) {
+                    lineStyleClass =
+                      `bg-amber-500 text-white rounded-lg px-2.5 py-0.5 ${topGap} mb-1 leading-[1.16] shadow-md ring-2 ring-amber-300 cursor-pointer transition-colors duration-200`;
+                  } else if (isActiveKaraokeLine) {
                     lineStyleClass =
                       `bg-orange-600 text-white rounded-lg px-2.5 py-0.5 ${topGap} mb-1 leading-[1.16] shadow-sm cursor-pointer transition-colors duration-200`;
                   } else if (isPassedKaraokeLine) {
                     lineStyleClass =
                       `text-emerald-800/80 bg-emerald-50/60 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors duration-200`;
+                  } else if (isPageTurnWarningPlayback) {
+                    lineStyleClass =
+                      `bg-amber-50/70 text-gray-950 border border-dashed border-amber-400 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors duration-200`;
                   } else {
                     lineStyleClass =
                       `text-gray-950 hover:bg-orange-50 rounded-lg px-1.5 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors duration-200`;
@@ -2470,6 +2991,76 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   if (isSyncMode && isSyncable) {
                     markPhrase(i);
                   }
+                };
+
+                const renderLineStatusBadge = () => {
+                  if (isSyncMode && syncStyle === 'page') {
+                    if (pageCheckpoint) {
+                      return (
+                        <span className="shrink-0 font-mono tabular-nums text-[10px] font-extrabold text-emerald-700 bg-white/90 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                          {formatShortTime(pageCheckpoint.time)}
+                          {pageCheckpoint.kind === 'turn'
+                            ? ` · Subiu p/ Pág. ${pageCheckpoint.pageNumber + 1}`
+                            : pageCheckpoint.kind === 'start'
+                              ? ' · Início'
+                              : ' · Fim'}
+                        </span>
+                      );
+                    }
+                    if (isNextSyncTarget && expectedPageTarget) {
+                      return (
+                        <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wide text-white bg-orange-600 px-2 py-0.5 rounded-md shadow-xs">
+                          {expectedPageTarget.kind === 'start'
+                            ? '1ª frase • Iniciar'
+                            : expectedPageTarget.kind === 'turn'
+                              ? `Última Pág. ${expectedPageTarget.pageNumber} • Subir`
+                              : 'Última frase • Concluir'}
+                        </span>
+                      );
+                    }
+                    if (futurePageTurnNumber !== undefined) {
+                      return (
+                        <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-orange-700 bg-orange-100/80 px-1.5 py-0.5 rounded-md">
+                          Fim da Pág. {futurePageTurnNumber}
+                        </span>
+                      );
+                    }
+                    return null;
+                  }
+
+                  if (isSyncMode && draftTiming) {
+                    return (
+                      <span className="shrink-0 font-mono tabular-nums text-[10px] font-extrabold text-emerald-700 bg-white/90 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                        {formatShortTime(draftTiming.startTime)}
+                      </span>
+                    );
+                  }
+
+                  if (isSyncMode && isNextSyncTarget && !draftTiming) {
+                    return (
+                      <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wide text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-md">
+                        Tocar
+                      </span>
+                    );
+                  }
+
+                  if (!isSyncMode && isActivePageTurnWarning) {
+                    return (
+                      <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wide text-amber-950 bg-white/95 px-2 py-0.5 rounded-md shadow-2xs">
+                        Troca de página ↑
+                      </span>
+                    );
+                  }
+
+                  if (!isSyncMode && isPageTurnWarningPlayback && !isPassedKaraokeLine && !isActiveKaraokeLine) {
+                    return (
+                      <span className="shrink-0 text-[9.5px] font-bold uppercase tracking-wide text-amber-800 bg-amber-100/90 border border-amber-300 px-1.5 py-0.5 rounded-md">
+                        Troca pág. {playbackTiming?.pageNumber || ''} ↑
+                      </span>
+                    );
+                  }
+
+                  return null;
                 };
 
                 if (isBlank) {
@@ -2499,16 +3090,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                         className="whitespace-pre shrink-0"
                         dangerouslySetInnerHTML={{ __html: transposeHtml(line || '&nbsp;', transpose) }}
                       />
-                      {isSyncMode && draftTiming && (
-                        <span className="shrink-0 font-mono tabular-nums text-[10px] font-extrabold text-emerald-700 bg-white/90 border border-emerald-200 px-1.5 py-0.5 rounded-md">
-                          {formatShortTime(draftTiming.startTime)}
-                        </span>
-                      )}
-                      {isSyncMode && isNextSyncTarget && !draftTiming && (
-                        <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wide text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-md">
-                          Tocar
-                        </span>
-                      )}
+                      {renderLineStatusBadge()}
                     </div>
                   );
                 }
@@ -2544,16 +3126,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                       })}
                     </div>
 
-                    {isSyncMode && draftTiming && (
-                      <span className="shrink-0 font-mono tabular-nums text-[10px] font-extrabold text-emerald-700 bg-white/90 border border-emerald-200 px-1.5 py-0.5 rounded-md">
-                        {formatShortTime(draftTiming.startTime)}
-                      </span>
-                    )}
-                    {isSyncMode && isNextSyncTarget && !draftTiming && (
-                      <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wide text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-md">
-                        Tocar
-                      </span>
-                    )}
+                    {renderLineStatusBadge()}
                   </div>
                 );
               })}

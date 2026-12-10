@@ -38,7 +38,6 @@ import {
   Search, 
   ChevronLeft, 
   ChevronDown,
-  Clock,
   ChevronUp,
   Maximize2, 
   Minimize2, 
@@ -69,6 +68,10 @@ import {
   AlignRight,
   Play,
   Pause,
+  Save,
+  ArrowUp,
+  Clock,
+  CheckCircle2,
   RotateCcw,
   Wand2,
   Users,
@@ -91,15 +94,21 @@ import {
   Scissors,
   PlayCircle,
   Video,
-  Save,
-  Volume2,
-  VolumeX,
   BookOpen,
   Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence, useDragControls } from 'motion/react';
 import { db, auth, storage } from './lib/firebase';
-import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia } from './types';
+import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe } from './types';
+import {
+  appendScrollKeyframe,
+  finalizeScrollKeyframes,
+  formatScrollSyncTime,
+  interpolateScrollRatio,
+  readLocalScrollSync,
+  sanitizeScrollSyncOwnerKey,
+  writeLocalScrollSync
+} from './lib/scrollSyncUtils';
 import { getSantoDoDia, getReflexaoEspiritual } from './santos_db';
 import heic2any from 'heic2any';
 import ourLadyImg from './assets/images/our_lady_icon_1784928887101.jpg';
@@ -118,20 +127,6 @@ import { JUNINHO_VIDA_RELUZ_SONGS } from './lib/juninhoVidaReluzSongs';
 import { FREI_GILSON_SONGS } from './lib/freiGilsonSongs';
 import { extractYoutubeId, findYoutubeVideoForSong } from './lib/youtubeAutoMatcher';
 import { useOnlineStatus } from './hooks/usePWAInstall';
-import {
-  SongTiming,
-  CountdownStep,
-  COUNTDOWN_WORDS_PT,
-  formatSyncTime,
-  formatShortTime,
-  prepareDisplayLines,
-  isSyncableLyricLine,
-  findActiveTiming,
-  loadYouTubeIframeApi,
-  unlockCountdownAudio,
-  playCountdownCue,
-  stopCountdownAudio
-} from './lib/karaokeUtils';
 import {
   MASS_MOMENTS,
   MassMomentKey,
@@ -1102,21 +1097,32 @@ const isChordLine = (line: string) => {
   return chordsCount / wordsCount >= 0.4;
 };
 
-const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, onTimingsSaved, userRole, isMasterAdmin, syncGroupKey = 'master', syncOwnerName = null, isPlaylistMode = false, hideChords = false, onToggleHideChords }: { 
+const prepareDisplayLines = (content: string, isHtml: boolean): string[] => {
+  if (!content) return [];
+  const cleanContent = content.replace(/\r\n?/g, '\n');
+  if (!isHtml) {
+    return cleanContent.split('\n');
+  }
+  const normalized = cleanContent
+    .replace(/<\s*br\s*\/?\s*>/gi, '\n')
+    .replace(/<\/\s*(?:p|div|li|h[1-6]|pre)\s*>/gi, '\n')
+    .replace(/<\s*(?:p|div|li|h[1-6]|pre)[^>]*>/gi, '');
+  return normalized.split('\n');
+};
+
+const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, isPlaylistMode = false, hideChords = false, onToggleHideChords, scrollSyncOwnerKey = 'master', canSaveToCloud = false, onSaveScrollSync }: { 
   song: Song, 
   onClose: () => void,
   onPrev?: () => void,
   onNext?: () => void,
   initialTranspose?: number,
   onTransposeChange?: (val: number) => void,
-  onTimingsSaved?: (songId: string, timings: SongTiming[], ownerKey: string) => void,
-  userRole?: 'admin' | 'viewer' | null,
-  isMasterAdmin?: boolean,
-  syncGroupKey?: string,
-  syncOwnerName?: string | null,
   isPlaylistMode?: boolean,
   hideChords?: boolean,
-  onToggleHideChords?: () => void
+  onToggleHideChords?: () => void,
+  scrollSyncOwnerKey?: string,
+  canSaveToCloud?: boolean,
+  onSaveScrollSync?: (songId: string, data: ScrollSyncData | null) => Promise<void>
 }) => {
   const isOnline = useOnlineStatus();
   const [showPlayer, setShowPlayer] = useState(false);
@@ -1262,9 +1268,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   const isHtml = /<[a-z][\s\S]*>/i.test(displayContent || '');
   const processedContent = displayContent || "";
 
-  // Sistema Karaokê & Sincronização com YouTube
-  const canSyncKaraoke = userRole === 'admin' || Boolean(isMasterAdmin);
   const dragControls = useDragControls();
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const youtubeVideoId = useMemo(() => getYoutubeId(song?.youtubeUrl || ''), [song?.youtubeUrl]);
   const autoMatchedSongIdsRef = useRef<Set<string>>(new Set());
 
@@ -1300,35 +1305,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     [processedContent, isHtml]
   );
 
-  const activeOwnerKey = syncGroupKey || 'master';
-
-  const getScopedSongTimings = useCallback(
-    (targetSong: Song | null | undefined): SongTiming[] => {
-      if (!targetSong) return [];
-      const map = targetSong.timingsByOwner;
-      if (map && typeof map === 'object' && Array.isArray(map[activeOwnerKey])) {
-        return map[activeOwnerKey];
-      }
-      // Compatibilidade com marcações antigas antes da separação por administrador:
-      if (activeOwnerKey === 'master' && Array.isArray(targetSong.timings)) {
-        return targetSong.timings;
-      }
-      if (
-        syncOwnerName &&
-        targetSong.ownerId &&
-        targetSong.ownerId.toLowerCase() === syncOwnerName.toLowerCase() &&
-        Array.isArray(targetSong.timings)
-      ) {
-        return targetSong.timings;
-      }
-      return [];
-    },
-    [activeOwnerKey, syncOwnerName]
-  );
-
-  const [savedTimings, setSavedTimings] = useState<SongTiming[]>(() => getScopedSongTimings(song));
-  const [isSyncMode, setIsSyncMode] = useState(false);
-  const isLyricsOnlyMode = Boolean(hideChords && !isSyncMode);
+  const isLyricsOnlyMode = Boolean(hideChords);
   const lyricsOnlyHiddenIndices = useMemo(() => {
     if (!isLyricsOnlyMode) return new Set<number>();
     const hidden = new Set<number>();
@@ -1354,785 +1331,382 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     });
     return hidden;
   }, [isLyricsOnlyMode, displayLines]);
-  const [draftTimings, setDraftTimings] = useState<SongTiming[]>([]);
-  const [lastMarkedLineId, setLastMarkedLineId] = useState<number | null>(null);
-  const lastScrolledPageLineRef = useRef<number | null>(null);
-  const [savingTimings, setSavingTimings] = useState(false);
-  const [syncNotice, setSyncNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const [isKaraokePlaying, setIsKaraokePlaying] = useState(false);
-  const prevIsKaraokePlayingRef = useRef(false);
-  useEffect(() => {
-    if (prevIsKaraokePlayingRef.current && !isKaraokePlaying) {
-      setShowControls(true);
-    }
-    prevIsKaraokePlayingRef.current = isKaraokePlaying;
-  }, [isKaraokePlaying]);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [ytReady, setYtReady] = useState(false);
-  const [ytIsPlaying, setYtIsPlaying] = useState(false);
-  const [ytApiFailed, setYtApiFailed] = useState(false);
+  const edgeTapStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Sistema de contagem regressiva até 4 (1, 2, 3, 4) em popup com áudio em português
-  const [countdownStep, setCountdownStep] = useState<CountdownStep | null>(null);
-  const [countdownMode, setCountdownMode] = useState<'playback' | 'sync' | null>(null);
-  const [countdownSoundEnabled, setCountdownSoundEnabled] = useState(true);
-  const countdownSoundEnabledRef = useRef(true);
-  const countdownTimerRef = useRef<number | null>(null);
-  const countdownPendingStartRef = useRef<number>(0);
-
-  useEffect(() => {
-    countdownSoundEnabledRef.current = countdownSoundEnabled;
-  }, [countdownSoundEnabled]);
-
-  const ytMountRef = useRef<HTMLDivElement | null>(null);
-  const ytPlayerRef = useRef<any>(null);
-  const lineRefs = useRef<Record<number, HTMLDivElement | null>>({});
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // Relógio interno de precisão para fallback (sem vídeo aberto ou offline)
-  const localClockRunningRef = useRef(false);
-  const localClockStartPerfRef = useRef(0);
-  const localClockBaseTimeRef = useRef(0);
-  const currentTimeRef = useRef(0);
-  const isKaraokePlayingRef = useRef(false);
-  const loopRestartCooldownRef = useRef(0);
-  const tapStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  useEffect(() => {
-    currentTimeRef.current = currentTime;
-  }, [currentTime]);
-
-  useEffect(() => {
-    isKaraokePlayingRef.current = isKaraokePlaying;
-  }, [isKaraokePlaying]);
-
-  const clearCountdownTimers = useCallback(() => {
-    if (countdownTimerRef.current !== null) {
-      window.clearTimeout(countdownTimerRef.current);
-      countdownTimerRef.current = null;
-    }
-    stopCountdownAudio();
-    setCountdownStep(null);
-    setCountdownMode(null);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      clearCountdownTimers();
-    };
-  }, [clearCountdownTimers]);
-
-  // Resetar estados de karaokê ao trocar de música ou mudar grupo de sincronização
-  useEffect(() => {
-    clearCountdownTimers();
-    setSavedTimings(getScopedSongTimings(song));
-    setIsSyncMode(false);
-    setDraftTimings([]);
-    setLastMarkedLineId(null);
-    lastScrolledPageLineRef.current = null;
-    setIsKaraokePlaying(false);
-    setCurrentTime(0);
-    localClockRunningRef.current = false;
-    localClockBaseTimeRef.current = 0;
-    setSyncNotice(null);
-  }, [song?.id, activeOwnerKey, clearCountdownTimers]);
-
-  useEffect(() => {
-    if (!isSyncMode) {
-      setSavedTimings(getScopedSongTimings(song));
-    }
-  }, [song, getScopedSongTimings, isSyncMode]);
-
-  const startLocalClock = useCallback((fromTime?: number) => {
-    const base = typeof fromTime === 'number' ? fromTime : currentTimeRef.current;
-    localClockBaseTimeRef.current = Math.max(0, base);
-    localClockStartPerfRef.current = performance.now();
-    localClockRunningRef.current = true;
-  }, []);
-
-  const pauseLocalClock = useCallback(() => {
-    if (localClockRunningRef.current) {
-      const elapsed = (performance.now() - localClockStartPerfRef.current) / 1000;
-      const updated = localClockBaseTimeRef.current + elapsed;
-      localClockBaseTimeRef.current = updated;
-      currentTimeRef.current = updated;
-      setCurrentTime(updated);
-      localClockRunningRef.current = false;
-    }
-  }, []);
-
-  const resetLocalClock = useCallback((toTime = 0) => {
-    localClockBaseTimeRef.current = toTime;
-    localClockStartPerfRef.current = performance.now();
-    currentTimeRef.current = toTime;
-    setCurrentTime(toTime);
-  }, []);
-
-  const getAccurateTime = useCallback((): number => {
-    if (showPlayer && ytReady && ytPlayerRef.current && typeof ytPlayerRef.current.getCurrentTime === 'function') {
-      try {
-        const ytTime = ytPlayerRef.current.getCurrentTime();
-        if (typeof ytTime === 'number' && !Number.isNaN(ytTime)) {
-          return ytTime;
-        }
-      } catch {
-        // fallback below
-      }
-    }
-    if (localClockRunningRef.current) {
-      return localClockBaseTimeRef.current + (performance.now() - localClockStartPerfRef.current) / 1000;
-    }
-    return currentTimeRef.current;
-  }, [showPlayer, ytReady]);
-
-  // Inicializa o YT.Player quando o player flutuante é aberto
-  useEffect(() => {
-    if (!showPlayer || !youtubeVideoId) {
-      if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.destroy();
-        } catch {
-          // ignore
-        }
-        ytPlayerRef.current = null;
-      }
-      setYtReady(false);
-      setYtIsPlaying(false);
-      setYtApiFailed(false);
-      return;
-    }
-
-    let cancelled = false;
-    setYtReady(false);
-    setYtApiFailed(false);
-
-    loadYouTubeIframeApi()
-      .then((YT) => {
-        if (cancelled || !ytMountRef.current) return;
-        ytMountRef.current.innerHTML = '';
-        const targetEl = document.createElement('div');
-        targetEl.style.width = '100%';
-        targetEl.style.height = '100%';
-        ytMountRef.current.appendChild(targetEl);
-
-        const player = new YT.Player(targetEl, {
-          videoId: youtubeVideoId,
-          width: '100%',
-          height: '100%',
-          playerVars: {
-            autoplay: 1,
-            enablejsapi: 1,
-            playsinline: 1,
-            rel: 0,
-            origin: window.location.origin
-          },
-          events: {
-            onReady: (e: any) => {
-              if (cancelled) return;
-              setYtReady(true);
-              if (currentTimeRef.current > 0.2) {
-                try {
-                  e.target.seekTo(currentTimeRef.current, true);
-                } catch {
-                  // ignore
-                }
-              }
-            },
-            onStateChange: (e: any) => {
-              if (cancelled) return;
-              // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
-              if (e.data === 1) {
-                setYtIsPlaying(true);
-                localClockRunningRef.current = false;
-              } else if (e.data === 2) {
-                setYtIsPlaying(false);
-              } else if (e.data === 0) {
-                if (isKaraokePlayingRef.current) {
-                  loopRestartCooldownRef.current = performance.now();
-                  resetLocalClock(0);
-                  if (scrollContainerRef.current) {
-                    scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                  try {
-                    e.target.seekTo(0, true);
-                    e.target.playVideo();
-                  } catch {
-                    startLocalClock(0);
-                  }
-                } else {
-                  setYtIsPlaying(false);
-                  setIsKaraokePlaying(false);
-                }
-              }
-            },
-            onError: () => {
-              if (!cancelled) setYtApiFailed(true);
-            }
-          }
-        });
-        ytPlayerRef.current = player;
-      })
-      .catch(() => {
-        if (!cancelled) setYtApiFailed(true);
-      });
-
-    return () => {
-      cancelled = true;
-      if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.destroy();
-        } catch {
-          // ignore
-        }
-        ytPlayerRef.current = null;
-      }
-      setYtReady(false);
-      setYtIsPlaying(false);
-    };
-  }, [showPlayer, youtubeVideoId]);
-
-  const maxSavedEndTime = useMemo(() => {
-    if (!savedTimings || savedTimings.length === 0) return 0;
-    return savedTimings.reduce((max, t) => Math.max(max, t.endTime), 0);
-  }, [savedTimings]);
-
-  // Atualização contínua do tempo em Sincronização ou Player Karaokê (com reinício automático em loop até pausar ou sair)
-  useEffect(() => {
-    if (!isSyncMode && !isKaraokePlaying) return;
-
-    const interval = window.setInterval(() => {
-      let nextTime = currentTimeRef.current;
-      const usingYtClock =
-        showPlayer &&
-        ytReady &&
-        ytPlayerRef.current &&
-        typeof ytPlayerRef.current.getCurrentTime === 'function';
-
-      if (usingYtClock) {
-        try {
-          const t = ytPlayerRef.current.getCurrentTime();
-          if (typeof t === 'number' && !Number.isNaN(t)) {
-            nextTime = t;
-          }
-        } catch {
-          // ignore
-        }
-      } else if (localClockRunningRef.current) {
-        nextTime = localClockBaseTimeRef.current + (performance.now() - localClockStartPerfRef.current) / 1000;
-      }
-
-      if (
-        !usingYtClock &&
-        isKaraokePlaying &&
-        maxSavedEndTime > 0 &&
-        nextTime >= maxSavedEndTime + 0.5 &&
-        performance.now() - loopRestartCooldownRef.current > 1200
-      ) {
-        loopRestartCooldownRef.current = performance.now();
-        localClockBaseTimeRef.current = 0;
-        localClockStartPerfRef.current = performance.now();
-        currentTimeRef.current = 0;
-        setCurrentTime(0);
-
-        if (scrollContainerRef.current) {
-          scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-
-        if (usingYtClock) {
-          try {
-            ytPlayerRef.current.seekTo(0, true);
-            ytPlayerRef.current.playVideo();
-          } catch {
-            localClockRunningRef.current = true;
-          }
-        } else {
-          localClockRunningRef.current = true;
-        }
-        return;
-      }
-
-      setCurrentTime(nextTime);
-    }, 75);
-
-    return () => window.clearInterval(interval);
-  }, [isSyncMode, isKaraokePlaying, showPlayer, ytReady, maxSavedEndTime]);
-
-  const activeTimingsList = isSyncMode ? draftTimings : savedTimings;
-  const draftTimingMap = useMemo(() => {
-    const map = new Map<number, SongTiming>();
-    draftTimings.forEach((t) => map.set(t.id, t));
-    return map;
-  }, [draftTimings]);
-
-  const savedTimingMap = useMemo(() => {
-    const map = new Map<number, SongTiming>();
-    savedTimings.forEach((t) => map.set(t.id, t));
-    return map;
-  }, [savedTimings]);
-
-  const sortedDraftTimings = useMemo(
-    () => [...draftTimings].sort((a, b) => (a.startTime !== b.startTime ? a.startTime - b.startTime : a.id - b.id)),
-    [draftTimings]
+  // =========================================================================
+  // Sistema de Rolagem Sincronizada por Toque (Gravação da Leitura + Player)
+  // =========================================================================
+  const [localSavedScrollSync, setLocalSavedScrollSync] = useState<ScrollSyncData | null>(() =>
+    readLocalScrollSync(song.id)
   );
 
-  const draftPageNumberMap = useMemo(() => {
-    const map = new Map<number, number>();
-    sortedDraftTimings.forEach((t, idx) => {
-      map.set(t.id, idx + 1);
-    });
-    return map;
-  }, [sortedDraftTimings]);
-
-  const sortedSavedTimings = useMemo(
-    () => [...savedTimings].sort((a, b) => (a.startTime !== b.startTime ? a.startTime - b.startTime : a.id - b.id)),
-    [savedTimings]
-  );
-
-  const savedPageNumberMap = useMemo(() => {
-    const map = new Map<number, number>();
-    sortedSavedTimings.forEach((t, idx) => {
-      map.set(t.id, idx + 1);
-    });
-    return map;
-  }, [sortedSavedTimings]);
-
-  const activeLineId = useMemo(() => {
-    if (!isKaraokePlaying && currentTime <= 0) return null;
-    return findActiveTiming(sortedSavedTimings, currentTime)?.id ?? null;
-  }, [sortedSavedTimings, currentTime, isKaraokePlaying]);
-
-  const nextPlaybackTiming = useMemo(() => {
-    if (isSyncMode || (!isKaraokePlaying && currentTime <= 0)) return null;
-    return sortedSavedTimings.find((t) => t.startTime > currentTime) ?? null;
-  }, [isSyncMode, isKaraokePlaying, currentTime, sortedSavedTimings]);
-
-  // Auto-scroll por página conforme as frases marcadas pelo usuário são atingidas
   useEffect(() => {
-    if (!isKaraokePlaying || activeLineId === null) {
-      if (!isKaraokePlaying && currentTime <= 0.1) {
-        lastScrolledPageLineRef.current = null;
-      }
-      return;
+    setLocalSavedScrollSync(readLocalScrollSync(song.id));
+  }, [song.id]);
+
+  const activeScrollSync = useMemo<ScrollSyncData | null>(() => {
+    const cloudSync =
+      (scrollSyncOwnerKey && song.scrollSyncByOwner?.[scrollSyncOwnerKey]) ||
+      song.scrollSync ||
+      null;
+    const hasCloud = Boolean(cloudSync && Array.isArray(cloudSync.keyframes) && cloudSync.keyframes.length > 0);
+    const hasLocal = Boolean(
+      localSavedScrollSync &&
+      Array.isArray(localSavedScrollSync.keyframes) &&
+      localSavedScrollSync.keyframes.length > 0
+    );
+
+    if (hasCloud && hasLocal) {
+      return (cloudSync!.updatedAt || 0) >= (localSavedScrollSync!.updatedAt || 0)
+        ? cloudSync!
+        : localSavedScrollSync!;
     }
+    if (hasCloud) return cloudSync!;
+    if (hasLocal) return localSavedScrollSync!;
+    return null;
+  }, [song.scrollSync, song.scrollSyncByOwner, scrollSyncOwnerKey, localSavedScrollSync]);
 
-    if (lastScrolledPageLineRef.current === activeLineId) return;
-    lastScrolledPageLineRef.current = activeLineId;
+  const [isRecordingScroll, setIsRecordingScroll] = useState(false);
+  const [isRecordingPaused, setIsRecordingPaused] = useState(false);
+  const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
+  const [recordingMovesCount, setRecordingMovesCount] = useState(0);
+  const [recordingNoOverflowHint, setRecordingNoOverflowHint] = useState(false);
+  const [isSavingScrollSync, setIsSavingScrollSync] = useState(false);
 
-    const el = lineRefs.current[activeLineId];
-    const container = scrollContainerRef.current;
-    if (!el || !container) return;
+  const [isPlayingScroll, setIsPlayingScroll] = useState(false);
+  const [confirmClearSync, setConfirmClearSync] = useState(false);
+  const [scrollSyncToast, setScrollSyncToast] = useState<string | null>(null);
 
-    const cRect = container.getBoundingClientRect();
-    const eRect = el.getBoundingClientRect();
-    const rawTargetTop = eRect.top - cRect.top + container.scrollTop - 52;
-    const targetTop = rawTargetTop <= 24 ? 0 : rawTargetTop;
-    container.scrollTo({ top: targetTop, behavior: 'smooth' });
-  }, [activeLineId, isKaraokePlaying, currentTime]);
-
-  const scrollToLinePageTop = useCallback((lineId: number) => {
-    window.setTimeout(() => {
-      const el = lineRefs.current[lineId];
-      const container = scrollContainerRef.current;
-      if (!el || !container) return;
-      const cRect = container.getBoundingClientRect();
-      const eRect = el.getBoundingClientRect();
-      const rawTargetTop = eRect.top - cRect.top + container.scrollTop - 52;
-      const targetTop = rawTargetTop <= 24 ? 0 : rawTargetTop;
-      container.scrollTo({ top: targetTop, behavior: 'smooth' });
-    }, 50);
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showSyncToast = useCallback((msg: string) => {
+    setScrollSyncToast(msg);
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = setTimeout(() => {
+      setScrollSyncToast(null);
+    }, 3600);
   }, []);
 
-  const enterSyncMode = () => {
-    clearCountdownTimers();
-    setIsKaraokePlaying(false);
-    pauseLocalClock();
-    setSyncNotice(null);
-    lastScrolledPageLineRef.current = null;
-    setDraftTimings(savedTimings.length > 0 ? [...savedTimings].sort((a, b) => a.startTime - b.startTime) : []);
-    setLastMarkedLineId(null);
-    setIsSyncMode(true);
+  const isRecordingScrollRef = useRef(false);
+  const recPausedRef = useRef(false);
+  const recStartPerfRef = useRef(0);
+  const recAccumulatedSecRef = useRef(0);
+  const recKeyframesRef = useRef<ScrollSyncKeyframe[]>([]);
+  const recTimerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recSettleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isPlayingScrollRef = useRef(false);
+  const playRafRef = useRef<number | null>(null);
+  const playStartPerfRef = useRef(0);
+  const playOffsetSecRef = useRef(0);
+  const isProgrammaticScrollRef = useRef(false);
+
+  const getContainerScrollInfo = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return { top: 0, maxScroll: 0, ratio: 0 };
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const top = Math.max(0, Math.min(maxScroll, el.scrollTop));
+    const ratio = maxScroll > 0 ? top / maxScroll : 0;
+    return { top, maxScroll, ratio };
+  }, []);
+
+  const applyScrollRatio = useCallback((ratio: number) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (maxScroll <= 0) return;
+    isProgrammaticScrollRef.current = true;
+    el.scrollTop = Math.max(0, Math.min(1, ratio)) * maxScroll;
+    requestAnimationFrame(() => {
+      isProgrammaticScrollRef.current = false;
+    });
+  }, []);
+
+  const stopScrollPlayback = useCallback((resetOffset = false) => {
+    isPlayingScrollRef.current = false;
+    setIsPlayingScroll(false);
+    if (playRafRef.current !== null) {
+      cancelAnimationFrame(playRafRef.current);
+      playRafRef.current = null;
+    }
+    if (resetOffset) {
+      playOffsetSecRef.current = 0;
+      setConfirmClearSync(false);
+    }
+  }, []);
+
+  const stopRecordingTimers = useCallback(() => {
+    if (recTimerIntervalRef.current) {
+      clearInterval(recTimerIntervalRef.current);
+      recTimerIntervalRef.current = null;
+    }
+    if (recSettleTimeoutRef.current) {
+      clearTimeout(recSettleTimeoutRef.current);
+      recSettleTimeoutRef.current = null;
+    }
+  }, []);
+
+  const cancelScrollRecording = useCallback(() => {
+    stopRecordingTimers();
+    isRecordingScrollRef.current = false;
+    recPausedRef.current = false;
+    recKeyframesRef.current = [];
+    setIsRecordingScroll(false);
+    setIsRecordingPaused(false);
+    setRecordingElapsedSec(0);
+    setRecordingMovesCount(0);
+    setRecordingNoOverflowHint(false);
+  }, [stopRecordingTimers]);
+
+  // Reset recording & playback cleanly when changing songs or unmounting
+  useEffect(() => {
+    cancelScrollRecording();
+    stopScrollPlayback(true);
+    return () => {
+      cancelScrollRecording();
+      stopScrollPlayback(true);
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    };
+  }, [song.id, cancelScrollRecording, stopScrollPlayback]);
+
+  const getCurrentRecordingSec = useCallback(() => {
+    if (recPausedRef.current) return recAccumulatedSecRef.current;
+    return recAccumulatedSecRef.current + (performance.now() - recStartPerfRef.current) / 1000;
+  }, []);
+
+  const startScrollRecording = useCallback(() => {
+    stopScrollPlayback(true);
+    stopRecordingTimers();
+
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({ top: 0 });
     }
-    if (youtubeVideoId) {
-      setShowPlayer(true);
+
+    const { maxScroll } = getContainerScrollInfo();
+    setRecordingNoOverflowHint(maxScroll <= 4);
+
+    recKeyframesRef.current = [{ t: 0, r: 0 }];
+    recAccumulatedSecRef.current = 0;
+    recStartPerfRef.current = performance.now();
+    recPausedRef.current = false;
+    isRecordingScrollRef.current = true;
+
+    setIsRecordingPaused(false);
+    setRecordingElapsedSec(0);
+    setRecordingMovesCount(0);
+    setIsRecordingScroll(true);
+
+    recTimerIntervalRef.current = setInterval(() => {
+      if (!isRecordingScrollRef.current || recPausedRef.current) return;
+      const elapsed = recAccumulatedSecRef.current + (performance.now() - recStartPerfRef.current) / 1000;
+      setRecordingElapsedSec(elapsed);
+      const { maxScroll: currMax } = getContainerScrollInfo();
+      setRecordingNoOverflowHint(currMax <= 4);
+    }, 250);
+  }, [getContainerScrollInfo, stopRecordingTimers, stopScrollPlayback]);
+
+  const togglePauseScrollRecording = useCallback(() => {
+    if (!isRecordingScrollRef.current) return;
+    if (!recPausedRef.current) {
+      const elapsed = recAccumulatedSecRef.current + (performance.now() - recStartPerfRef.current) / 1000;
+      const { ratio } = getContainerScrollInfo();
+      appendScrollKeyframe(recKeyframesRef.current, elapsed, ratio, true);
+      recAccumulatedSecRef.current = elapsed;
+      recPausedRef.current = true;
+      setIsRecordingPaused(true);
+      setRecordingElapsedSec(elapsed);
+    } else {
+      recStartPerfRef.current = performance.now();
+      recPausedRef.current = false;
+      setIsRecordingPaused(false);
     }
-  };
+  }, [getContainerScrollInfo]);
 
-  const exitSyncMode = () => {
-    clearCountdownTimers();
-    setIsSyncMode(false);
-    pauseLocalClock();
-    resetLocalClock(0);
-  };
-
-  const markPagePhrase = useCallback((targetId: number) => {
-    // Se o YouTube estiver aberto e pausado, inicia automaticamente na primeira marcação
-    if (showPlayer && ytReady && ytPlayerRef.current && !ytIsPlaying) {
-      try {
-        ytPlayerRef.current.playVideo();
-      } catch {
-        // ignore
-      }
-    } else if ((!showPlayer || !ytReady || ytApiFailed) && !localClockRunningRef.current) {
-      startLocalClock(currentTimeRef.current);
-    }
-
-    const nowSec = Number(Math.max(0, getAccurateTime()).toFixed(2));
-
-    setDraftTimings((prev) => {
-      const withoutTarget = prev.filter((item) => item.id !== targetId);
-      const sortedByTime = [...withoutTarget].sort((a, b) => a.startTime - b.startTime);
-
-      const safeNow =
-        sortedByTime.length > 0
-          ? nowSec
-          : nowSec;
-
-      const combined = [
-        ...sortedByTime,
-        {
-          id: targetId,
-          startTime: safeNow,
-          endTime: Number((safeNow + 10.0).toFixed(2))
-        }
-      ].sort((a, b) => (a.startTime !== b.startTime ? a.startTime - b.startTime : a.id - b.id));
-
-      return combined.map((item, idx, arr) => {
-        const nextItem = arr[idx + 1];
-        return {
-          ...item,
-          endTime: nextItem
-            ? Number(Math.max(item.startTime + 0.25, nextItem.startTime).toFixed(2))
-            : Number(Math.max(item.startTime + 10.0, item.endTime).toFixed(2))
-        };
-      });
-    });
-
-    setLastMarkedLineId(targetId);
-    scrollToLinePageTop(targetId);
-  }, [showPlayer, ytReady, ytIsPlaying, ytApiFailed, getAccurateTime, startLocalClock, scrollToLinePageTop]);
-
-  const removeDraftPageMark = useCallback((lineId: number) => {
-    setDraftTimings((prev) => {
-      const next = prev
-        .filter((t) => t.id !== lineId)
-        .sort((a, b) => (a.startTime !== b.startTime ? a.startTime - b.startTime : a.id - b.id));
-      if (next.length > 0) {
-        const recalculated = next.map((item, idx, arr) => {
-          const nextItem = arr[idx + 1];
-          return {
-            ...item,
-            endTime: nextItem
-              ? Number(Math.max(item.startTime + 0.25, nextItem.startTime).toFixed(2))
-              : Number(Math.max(item.startTime + 10.0, item.endTime).toFixed(2))
-          };
-        });
-        setLastMarkedLineId(recalculated[recalculated.length - 1].id);
-        return recalculated;
-      }
-      setLastMarkedLineId(null);
-      return next;
-    });
+  const scrollToTopDuringRecording = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const undoLastMark = () => {
-    setDraftTimings((prev) => {
-      if (prev.length === 0) return prev;
-      let targetToRemoveId = lastMarkedLineId;
-      if (targetToRemoveId === null || !prev.some((t) => t.id === targetToRemoveId)) {
-        const latest = [...prev].sort((a, b) => b.startTime - a.startTime)[0];
-        targetToRemoveId = latest.id;
-      }
-      const next = prev
-        .filter((t) => t.id !== targetToRemoveId)
-        .sort((a, b) => (a.startTime !== b.startTime ? a.startTime - b.startTime : a.id - b.id));
-      if (next.length > 0) {
-        const recalculated = next.map((item, idx, arr) => {
-          const nextItem = arr[idx + 1];
-          return {
-            ...item,
-            endTime: nextItem
-              ? Number(Math.max(item.startTime + 0.25, nextItem.startTime).toFixed(2))
-              : Number(Math.max(item.startTime + 10.0, item.endTime).toFixed(2))
-          };
-        });
-        const previousAnchor = recalculated[recalculated.length - 1];
-        setLastMarkedLineId(previousAnchor.id);
-        scrollToLinePageTop(previousAnchor.id);
-        return recalculated;
-      } else {
-        setLastMarkedLineId(null);
-        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      return next;
-    });
-  };
+  const saveScrollRecording = useCallback(async () => {
+    if (!isRecordingScrollRef.current || isSavingScrollSync) return;
+    setIsSavingScrollSync(true);
 
-  const resetSyncTimings = () => {
-    setDraftTimings([]);
-    setLastMarkedLineId(null);
-    setSyncNotice(null);
-    resetLocalClock(0);
-    if (showPlayer && ytReady && ytPlayerRef.current && typeof ytPlayerRef.current.seekTo === 'function') {
-      try {
-        ytPlayerRef.current.seekTo(0, true);
-      } catch {
-        // ignore
-      }
-    }
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
-
-  const saveSyncTimings = async () => {
-    if (draftTimings.length === 0) {
-      setSyncNotice({ type: 'error', text: 'Toque em pelo menos uma frase da cifra para marcar a página antes de salvar.' });
-      return;
-    }
-
-    let ytDurationSec = 0;
-    if (showPlayer && ytReady && ytPlayerRef.current && typeof ytPlayerRef.current.getDuration === 'function') {
-      try {
-        const d = ytPlayerRef.current.getDuration();
-        if (typeof d === 'number' && Number.isFinite(d) && d > 0) {
-          ytDurationSec = d;
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    const sorted = [...draftTimings]
-      .sort((a, b) => (a.startTime !== b.startTime ? a.startTime - b.startTime : a.id - b.id))
-      .map((item, idx, arr) => {
-        const nextItem = arr[idx + 1];
-        const safeStart = Number(Math.max(0, item.startTime).toFixed(2));
-        const safeEnd = nextItem
-          ? Number(Math.max(safeStart + 0.25, nextItem.startTime).toFixed(2))
-          : Number(Math.max(safeStart + 12.0, ytDurationSec || safeStart + 12.0).toFixed(2));
-        return {
-          id: item.id,
-          startTime: safeStart,
-          endTime: safeEnd
-        };
-      });
-
-    setSavingTimings(true);
-    setSyncNotice(null);
     try {
-      const updatePayload: Record<string, any> = {
-        [`timingsByOwner.${activeOwnerKey}`]: sorted,
-        updatedAt: serverTimestamp()
+      const totalSec = Math.max(0.5, getCurrentRecordingSec());
+      const { maxScroll, ratio } = getContainerScrollInfo();
+      const keyframes = finalizeScrollKeyframes(recKeyframesRef.current, totalSec, ratio);
+
+      const payload: ScrollSyncData = {
+        duration: Math.round(totalSec * 100) / 100,
+        refMaxScroll: Math.round(maxScroll),
+        fontSize,
+        updatedAt: Date.now(),
+        keyframes
       };
-      if (activeOwnerKey === 'master') {
-        updatePayload.timings = sorted;
+
+      writeLocalScrollSync(song.id, payload);
+      setLocalSavedScrollSync(payload);
+
+      if (onSaveScrollSync) {
+        await onSaveScrollSync(song.id, payload);
       }
-      await awaitOfflineSafe(
-        updateDoc(doc(db, 'songs', song.id), updatePayload)
+
+      cancelScrollRecording();
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTo({ top: 0 });
+      }
+      playOffsetSecRef.current = 0;
+      showSyncToast(
+        canSaveToCloud
+          ? 'Leitura gravada e sincronizada na nuvem!'
+          : 'Leitura gravada e sincronizada neste aparelho!'
       );
-      setSavedTimings(sorted);
-      onTimingsSaved?.(song.id, sorted, activeOwnerKey);
-      setIsSyncMode(false);
-      lastScrolledPageLineRef.current = null;
-      pauseLocalClock();
-      resetLocalClock(0);
-      if (showPlayer && ytReady && ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.pauseVideo();
-          ytPlayerRef.current.seekTo(0, true);
-        } catch {
-          // ignore
-        }
-      }
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      setSyncNotice({ type: 'success', text: 'Sincronização por página salva! Toque no meio da tela (ou em Player) para iniciar/pausar.' });
-      window.setTimeout(() => setSyncNotice(null), 5000);
-    } catch (err: any) {
-      console.error('Erro ao salvar sincronização:', err);
-      setSyncNotice({ type: 'error', text: 'Não foi possível salvar a sincronização. Tente novamente.' });
+    } catch (err) {
+      console.error('Erro ao salvar rolagem sincronizada:', err);
+      showSyncToast('Não foi possível salvar na nuvem agora, mas ficou salvo neste aparelho.');
+      cancelScrollRecording();
     } finally {
-      setSavingTimings(false);
+      setIsSavingScrollSync(false);
     }
-  };
+  }, [
+    isSavingScrollSync,
+    getCurrentRecordingSec,
+    getContainerScrollInfo,
+    fontSize,
+    song.id,
+    onSaveScrollSync,
+    cancelScrollRecording,
+    canSaveToCloud,
+    showSyncToast
+  ]);
 
-  const beginKaraokePlaybackImmediate = useCallback((startFrom: number) => {
-    if (startFrom === 0) {
-      lastScrolledPageLineRef.current = null;
-      resetLocalClock(0);
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+  const pauseScrollPlayback = useCallback(() => {
+    if (!isPlayingScrollRef.current) return;
+    const elapsed =
+      playOffsetSecRef.current + (performance.now() - playStartPerfRef.current) / 1000;
+    playOffsetSecRef.current = elapsed;
+    isPlayingScrollRef.current = false;
+    setIsPlayingScroll(false);
+    if (playRafRef.current !== null) {
+      cancelAnimationFrame(playRafRef.current);
+      playRafRef.current = null;
+    }
+  }, []);
+
+  const runPlaybackLoop = useCallback(
+    (syncData: ScrollSyncData) => {
+      if (playRafRef.current !== null) {
+        cancelAnimationFrame(playRafRef.current);
       }
-    }
 
-    setIsKaraokePlaying(true);
+      const tick = (now: number) => {
+        if (!isPlayingScrollRef.current) return;
+        const elapsed =
+          playOffsetSecRef.current + (now - playStartPerfRef.current) / 1000;
 
-    if (showPlayer && ytReady && ytPlayerRef.current) {
-      try {
-        if (startFrom === 0) {
-          ytPlayerRef.current.seekTo(0, true);
+        if (elapsed >= syncData.duration) {
+          const endRatio = interpolateScrollRatio(syncData.keyframes, syncData.duration);
+          applyScrollRatio(endRatio);
+          playOffsetSecRef.current = syncData.duration;
+          isPlayingScrollRef.current = false;
+          setIsPlayingScroll(false);
+          playRafRef.current = null;
+          showSyncToast('Leitura sincronizada concluída!');
+          return;
         }
-        ytPlayerRef.current.playVideo();
-      } catch {
-        startLocalClock(startFrom);
+
+        const ratio = interpolateScrollRatio(syncData.keyframes, elapsed);
+        applyScrollRatio(ratio);
+
+        playRafRef.current = requestAnimationFrame(tick);
+      };
+
+      playRafRef.current = requestAnimationFrame(tick);
+    },
+    [applyScrollRatio, showSyncToast]
+  );
+
+  const startOrResumePlayback = useCallback(
+    (fromBeginning = false) => {
+      if (!activeScrollSync || activeScrollSync.keyframes.length === 0) return;
+      if (isRecordingScrollRef.current) return;
+
+      setConfirmClearSync(false);
+      setShowControls(false);
+
+      let startOffset = fromBeginning ? 0 : playOffsetSecRef.current;
+      if (startOffset >= activeScrollSync.duration - 0.15) {
+        startOffset = 0;
       }
+
+      playOffsetSecRef.current = startOffset;
+      applyScrollRatio(interpolateScrollRatio(activeScrollSync.keyframes, startOffset));
+
+      playStartPerfRef.current = performance.now();
+      isPlayingScrollRef.current = true;
+      setIsPlayingScroll(true);
+      runPlaybackLoop(activeScrollSync);
+    },
+    [activeScrollSync, applyScrollRatio, runPlaybackLoop]
+  );
+
+  const handleTogglePlayback = useCallback(() => {
+    if (isPlayingScrollRef.current) {
+      pauseScrollPlayback();
     } else {
-      startLocalClock(startFrom);
+      startOrResumePlayback(false);
     }
-  }, [resetLocalClock, showPlayer, ytReady, startLocalClock]);
+  }, [pauseScrollPlayback, startOrResumePlayback]);
 
-  const beginSyncClockImmediate = useCallback(() => {
-    if (showPlayer && ytReady && ytPlayerRef.current) {
+  const handleClearSavedScrollSync = useCallback(async () => {
+    stopScrollPlayback(true);
+    writeLocalScrollSync(song.id, null);
+    setLocalSavedScrollSync(null);
+    if (onSaveScrollSync && canSaveToCloud) {
       try {
-        ytPlayerRef.current.playVideo();
-        return;
-      } catch {
-        // fallback below
+        await onSaveScrollSync(song.id, null);
+      } catch (err) {
+        console.error('Erro ao remover rolagem sincronizada:', err);
       }
     }
-    startLocalClock(currentTimeRef.current);
-  }, [showPlayer, ytReady, startLocalClock]);
+    setConfirmClearSync(false);
+    showSyncToast('Sincronização de rolagem removida.');
+  }, [stopScrollPlayback, song.id, onSaveScrollSync, canSaveToCloud, showSyncToast]);
 
-  const startCountInPopup = useCallback((mode: 'playback' | 'sync', startFrom = 0) => {
-    unlockCountdownAudio();
-    clearCountdownTimers();
-
-    countdownPendingStartRef.current = startFrom;
-    setCountdownMode(mode);
-
-    const BEAT_MS = 850;
-    const runStep = (step: CountdownStep) => {
-      setCountdownStep(step);
-      playCountdownCue(step, countdownSoundEnabledRef.current);
-
-      countdownTimerRef.current = window.setTimeout(() => {
-        if (step < 4) {
-          runStep((step + 1) as CountdownStep);
-        } else {
-          countdownTimerRef.current = null;
-          setCountdownStep(null);
-          setCountdownMode(null);
-          if (mode === 'playback') {
-            beginKaraokePlaybackImmediate(countdownPendingStartRef.current);
-          } else {
-            beginSyncClockImmediate();
-          }
-        }
-      }, BEAT_MS);
-    };
-
-    runStep(1);
-  }, [clearCountdownTimers, beginKaraokePlaybackImmediate, beginSyncClockImmediate]);
-
-  const skipCountIn = useCallback(() => {
-    const activeMode = countdownMode;
-    const startFrom = countdownPendingStartRef.current;
-    clearCountdownTimers();
-    if (activeMode === 'playback') {
-      beginKaraokePlaybackImmediate(startFrom);
-    } else if (activeMode === 'sync') {
-      beginSyncClockImmediate();
-    }
-  }, [countdownMode, clearCountdownTimers, beginKaraokePlaybackImmediate, beginSyncClockImmediate]);
-
-  // Atalhos de teclado durante a contagem regressiva (Esc cancela, Enter/Espaço pula)
-  useEffect(() => {
-    if (countdownStep === null) return;
-    const handleCountdownKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        clearCountdownTimers();
-      } else if (e.key === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        skipCountIn();
+  const handleScrollContainerScroll = useCallback(() => {
+    if (isRecordingScrollRef.current && !recPausedRef.current) {
+      const { ratio } = getContainerScrollInfo();
+      const tSec = getCurrentRecordingSec();
+      const added = appendScrollKeyframe(recKeyframesRef.current, tSec, ratio);
+      if (added) {
+        setRecordingMovesCount((prev) => prev + 1);
       }
-    };
-    window.addEventListener('keydown', handleCountdownKey);
-    return () => window.removeEventListener('keydown', handleCountdownKey);
-  }, [countdownStep, clearCountdownTimers, skipCountIn]);
 
-  const toggleKaraokePlayer = () => {
-    if (savedTimings.length === 0) return;
-    clearCountdownTimers();
-    if (isKaraokePlaying) {
-      setIsKaraokePlaying(false);
-      setShowControls(true);
-      pauseLocalClock();
-      if (showPlayer && ytReady && ytPlayerRef.current && typeof ytPlayerRef.current.pauseVideo === 'function') {
-        try {
-          ytPlayerRef.current.pauseVideo();
-        } catch {
-          // ignore
-        }
+      if (recSettleTimeoutRef.current) {
+        clearTimeout(recSettleTimeoutRef.current);
       }
-    } else {
-      const startFrom =
-        currentTimeRef.current >= maxSavedEndTime && maxSavedEndTime > 0
-          ? 0
-          : currentTimeRef.current;
-      beginKaraokePlaybackImmediate(startFrom);
-    }
-  };
-
-  const restartKaraokePlayer = () => {
-    if (savedTimings.length === 0) return;
-    clearCountdownTimers();
-    lastScrolledPageLineRef.current = null;
-    pauseLocalClock();
-    resetLocalClock(0);
-    if (showPlayer && ytReady && ytPlayerRef.current) {
-      try {
-        ytPlayerRef.current.pauseVideo();
-        ytPlayerRef.current.seekTo(0, true);
-      } catch {
-        // ignore
-      }
-    }
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-    beginKaraokePlaybackImmediate(0);
-  };
-
-  const startSyncWithCountdown = () => {
-    pauseLocalClock();
-    if (showPlayer && ytReady && ytPlayerRef.current) {
-      try {
-        ytPlayerRef.current.pauseVideo();
-      } catch {
-        // ignore
-      }
-    }
-    startCountInPopup('sync', currentTimeRef.current);
-  };
-
-  const handleSongAreaPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    tapStartRef.current = { x: e.clientX, y: e.clientY };
-  };
-
-  const handleSongAreaClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isSyncMode || savedTimings.length === 0 || countdownStep !== null) return;
-
-    const start = tapStartRef.current;
-    tapStartRef.current = null;
-    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) {
+      recSettleTimeoutRef.current = setTimeout(() => {
+        if (!isRecordingScrollRef.current || recPausedRef.current) return;
+        const settled = getContainerScrollInfo();
+        const settledT = getCurrentRecordingSec();
+        appendScrollKeyframe(recKeyframesRef.current, settledT, settled.ratio, true);
+      }, 110);
       return;
     }
 
-    const selectedText = window.getSelection()?.toString().trim();
-    if (selectedText) return;
+    if (isPlayingScrollRef.current && !isProgrammaticScrollRef.current) {
+      pauseScrollPlayback();
+      showSyncToast('Rolagem pausada ao tocar na tela. Aperte Play para continuar.');
+    }
+  }, [getContainerScrollInfo, getCurrentRecordingSec, pauseScrollPlayback, showSyncToast]);
 
-    const targetEl = e.target as HTMLElement | null;
-    if (targetEl?.closest('button, a, input, textarea, select')) return;
-
-    toggleKaraokePlayer();
-  };
-
-  const edgeTapStartRef = useRef<{ x: number; y: number } | null>(null);
+  const handleManualInteractionDuringPlayback = useCallback(() => {
+    if (isPlayingScrollRef.current) {
+      pauseScrollPlayback();
+      showSyncToast('Rolagem pausada ao tocar na tela. Aperte Play para continuar.');
+    }
+  }, [pauseScrollPlayback, showSyncToast]);
 
   const handleEdgeNavPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     edgeTapStartRef.current = { x: e.clientX, y: e.clientY };
@@ -2140,7 +1714,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
   const handleEdgeNavClick = (e: React.MouseEvent<HTMLDivElement>, action?: () => void) => {
     e.stopPropagation();
-    if (!action || isSyncMode || countdownStep !== null) return;
+    if (!action || isRecordingScrollRef.current) return;
 
     const start = edgeTapStartRef.current;
     edgeTapStartRef.current = null;
@@ -2154,8 +1728,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     action();
   };
 
-  const isKaraokeLayoutActive = isSyncMode || isKaraokePlaying;
-
   return (
     <motion.div 
       initial={{ opacity: 0, y: '100%' }}
@@ -2168,17 +1740,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       {/* Floating Exit for Full Screen mode */}
       {isAppFullScreen && (
         <div className="fixed top-4 right-4 z-50 flex items-center gap-2">
-          {isKaraokePlaying && (
-            <button
-              type="button"
-              onClick={toggleKaraokePlayer}
-              className="h-10 px-3.5 flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-full shadow-lg font-bold text-xs transition-all cursor-pointer"
-              title="Pausar Player Karaokê"
-            >
-              <Pause className="w-4 h-4" />
-              <span>Pausar</span>
-            </button>
-          )}
           <button
             onClick={toggleFullscreen}
             className="w-10 h-10 flex items-center justify-center bg-white/95 backdrop-blur-md border border-orange-200 text-orange-600 hover:bg-orange-50 rounded-full shadow-lg transition-all cursor-pointer"
@@ -2210,56 +1771,96 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
             </div>
           </div>
 
-          {/* Opções e Controles do Cabeçalho: Tom, Player Karaokê, Sincronizar e Tela Cheia */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Botão Player Karaokê (disponível quando a música já tem marcação salva) */}
-            {savedTimings.length > 0 && !isSyncMode && (
-              <div className="flex items-center gap-1 shrink-0">
+          {/* Opções e Controles do Cabeçalho: Rolagem, Excluir, Sincronizar, Só Letra, Tom e Tela Cheia */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {/* Botão Play Rolagem + Excluir na aba superior (quando existe leitura sincronizada salva) */}
+            {activeScrollSync && !isRecordingScroll && (
+              <>
                 <button
                   type="button"
-                  onClick={toggleKaraokePlayer}
-                  className={`h-7 px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 whitespace-nowrap shrink-0 ${
-                    isKaraokePlaying
-                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                      : 'bg-orange-100 hover:bg-orange-200 text-orange-800 border border-orange-300/80'
+                  onClick={handleTogglePlayback}
+                  className={`h-7 px-2 sm:px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-[11px] sm:text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
+                    isPlayingScroll
+                      ? 'bg-amber-500 hover:bg-amber-400 text-white border-amber-500'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600'
                   }`}
-                  title={isKaraokePlaying ? 'Pausar Player Karaokê' : 'Iniciar Player Karaokê (rolagem automática)'}
+                  title={isPlayingScroll ? 'Pausar rolagem sincronizada' : 'Reproduzir rolagem gravada'}
                 >
-                  {isKaraokePlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  <span>{isKaraokePlaying ? 'Pausar' : 'Player'}</span>
+                  {isPlayingScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  <span>{isPlayingScroll ? 'Pausar' : 'Play'}</span>
                 </button>
-                {(isKaraokePlaying || currentTime > 0) && (
+
+                {confirmClearSync ? (
+                  <div className="h-7 flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-1.5 shrink-0">
+                    <span className="text-[10px] font-bold text-rose-700 hidden sm:inline">Excluir?</span>
+                    <button
+                      type="button"
+                      onClick={handleClearSavedScrollSync}
+                      className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-black cursor-pointer"
+                      title="Confirmar exclusão da rolagem"
+                    >
+                      Sim
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearSync(false)}
+                      className="px-1.5 py-0.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded text-[10px] font-bold cursor-pointer"
+                      title="Cancelar exclusão"
+                    >
+                      Não
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={restartKaraokePlayer}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg bg-gray-100 hover:bg-orange-100 text-gray-700 hover:text-orange-700 border border-gray-200 transition-all cursor-pointer shrink-0"
-                    title="Reiniciar do início"
+                    onClick={() => setConfirmClearSync(true)}
+                    className="h-7 w-7 sm:w-auto sm:px-2 flex items-center justify-center gap-1 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-[11px] sm:text-xs active:scale-95 shrink-0"
+                    title="Excluir sincronização de rolagem"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span className="hidden lg:inline">Excluir</span>
                   </button>
                 )}
-              </div>
+              </>
             )}
 
-            {/* Botão Sincronizar por Página */}
-            {canSyncKaraoke && !isSyncMode && (
-              <button
-                type="button"
-                onClick={enterSyncMode}
-                className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-orange-50 text-orange-700 border border-orange-200 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 whitespace-nowrap shrink-0"
-                title="Sincronizar páginas da cifra de acordo com o andamento da canção"
-              >
-                <Clock className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sincronizar</span>
-              </button>
-            )}
+            {/* Botão Sincronizar (iniciar gravação da leitura por toque) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (isRecordingScroll) {
+                  saveScrollRecording();
+                } else {
+                  startScrollRecording();
+                }
+              }}
+              disabled={isSavingScrollSync}
+              className={`h-7 px-2 sm:px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-[11px] sm:text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
+                isRecordingScroll
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600'
+                  : 'bg-orange-50 hover:bg-orange-100 text-orange-700 border-orange-200'
+              }`}
+              title={isRecordingScroll ? 'Salvar gravação da rolagem' : 'Sincronizar rolagem cantando e tocando na tela'}
+            >
+              {isRecordingScroll ? (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSavingScrollSync ? 'Salvando...' : 'Salvar'}</span>
+                </>
+              ) : (
+                <>
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>Sincronizar</span>
+                </>
+              )}
+            </button>
 
             {/* Botão Ocultar Cifra / Somente Letra (no modo Playlist) */}
-            {isPlaylistMode && onToggleHideChords && !isSyncMode && (
+            {isPlaylistMode && onToggleHideChords && (
               <button
                 type="button"
                 onClick={onToggleHideChords}
-                className={`h-7 px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
+                className={`h-7 px-2 sm:px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-[11px] sm:text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
                   hideChords
                     ? 'bg-orange-600 text-white border-orange-600'
                     : 'bg-white hover:bg-orange-50 text-orange-700 border-orange-200'
@@ -2267,7 +1868,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 title={hideChords ? 'Mostrar Cifras' : 'Ocultar Cifra (Somente Letra para Cantar)'}
               >
                 {hideChords ? <Music className="w-3.5 h-3.5" /> : <Mic2 className="w-3.5 h-3.5" />}
-                <span>{hideChords ? 'Ver Cifra' : 'Só Letra'}</span>
+                <span className="hidden xs:inline sm:inline">{hideChords ? 'Ver Cifra' : 'Só Letra'}</span>
               </button>
             )}
 
@@ -2313,132 +1914,115 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="h-7 px-2.5 flex items-center gap-1 bg-orange-600 hover:bg-orange-500 text-white rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 shrink-0"
+              className="h-7 px-2 sm:px-2.5 flex items-center gap-1 bg-orange-600 hover:bg-orange-500 text-white rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 shrink-0"
               title="Tela Cheia"
             >
               {isAppFullScreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span className="hidden xs:inline sm:inline">Tela Cheia</span>
+              <span className="hidden md:inline">Tela Cheia</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* Barra de Sincronização por Página */}
-      {isSyncMode && (
-        <div className="bg-orange-50/95 border-b border-orange-200 px-3 sm:px-5 py-2.5 z-20 shadow-xs">
-          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-2 py-1 rounded-lg bg-orange-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
-                  Por Página
-                </span>
-                <span className="font-mono tabular-nums text-xs font-extrabold bg-white text-orange-700 border border-orange-200 px-2 py-1 rounded-lg">
-                  {formatSyncTime(currentTime)}
-                </span>
-                <div className="text-xs text-gray-800 font-bold leading-tight">
-                  <span>
-                    {draftTimings.length}{' '}
-                    {draftTimings.length === 1 ? 'página marcada' : 'páginas marcadas'}
+      {/* Barra de Gravação da Rolagem (Modo Sincronizar por Toque) */}
+      <AnimatePresence>
+        {isRecordingScroll && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="bg-gradient-to-r from-rose-50 via-orange-50 to-amber-50 border-b border-orange-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 z-20 shadow-xs"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  isRecordingPaused ? 'bg-amber-500' : 'bg-rose-600 animate-pulse'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-black text-rose-800 uppercase tracking-wide">
+                    {isRecordingPaused ? 'Gravação Pausada' : 'Gravando Leitura'}
                   </span>
-                  <span className="hidden md:inline text-gray-600 font-medium ml-2">
-                    Dê play (ou Contar 1-4) e toque na frase que você escolher no momento de movimentar a página.
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-orange-200 text-[11px] font-black text-gray-800 tabular-nums">
+                    <Clock className="w-3 h-3 text-orange-600" />
+                    {formatScrollSyncTime(recordingElapsedSec)}
                   </span>
                 </div>
+                <p className="text-[11px] font-medium text-gray-600 truncate">
+                  {recordingNoOverflowHint
+                    ? 'Aumente a fonte (A+) se a cifra couber inteira na tela sem rolar.'
+                    : recordingMovesCount === 0
+                    ? 'Cante e toque rolando a cifra. Pode voltar ao topo para 2ª leitura!'
+                    : `${recordingMovesCount} movimentos registrados — role livremente para cima ou baixo.`}
+                </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
               <button
                 type="button"
-                onClick={startSyncWithCountdown}
-                className="min-h-[40px] px-3 py-1.5 flex items-center gap-1.5 rounded-xl bg-white hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs cursor-pointer transition-colors whitespace-nowrap"
-                title="Contagem 1, 2, 3, 4 com áudio em português antes de iniciar"
+                onClick={scrollToTopDuringRecording}
+                className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
+                title="Voltar suavemente para o topo (2ª leitura)"
               >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>Contar 1-4</span>
-              </button>
-
-              {(!showPlayer || !ytReady || ytApiFailed) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (localClockRunningRef.current) {
-                      pauseLocalClock();
-                    } else {
-                      startLocalClock(currentTimeRef.current);
-                    }
-                  }}
-                  className="min-h-[40px] px-3 py-1.5 flex items-center gap-1.5 rounded-xl bg-white hover:bg-orange-100 text-gray-800 border border-orange-200 font-bold text-xs cursor-pointer transition-colors"
-                  title="Iniciar/pausar cronômetro manual"
-                >
-                  {localClockRunningRef.current ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  <span>{localClockRunningRef.current ? 'Pausar Tempo' : 'Iniciar Tempo'}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                disabled={draftTimings.length === 0}
-                onClick={undoLastMark}
-                className="min-h-[40px] px-3 py-1.5 flex items-center gap-1.5 rounded-xl bg-white hover:bg-gray-50 disabled:opacity-40 text-gray-700 border border-gray-200 font-bold text-xs cursor-pointer transition-colors"
-                title="Desfazer última marcação de página"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Desfazer</span>
+                <ArrowUp className="w-3.5 h-3.5" />
+                <span>Topo (2ª Leitura)</span>
               </button>
 
               <button
                 type="button"
-                onClick={resetSyncTimings}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-gray-600 hover:text-rose-700 border border-gray-200 font-bold text-xs cursor-pointer transition-colors"
-                title="Limpar marcações e recomeçar do zero"
+                onClick={togglePauseScrollRecording}
+                className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
+                title={isRecordingPaused ? 'Retomar gravação' : 'Pausar gravação'}
               >
-                Recomeçar
+                {isRecordingPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                <span>{isRecordingPaused ? 'Retomar' : 'Pausar'}</span>
               </button>
 
               <button
                 type="button"
-                disabled={savingTimings || draftTimings.length === 0}
-                onClick={saveSyncTimings}
-                className={`min-h-[44px] px-4 py-2 flex items-center gap-1.5 rounded-xl font-extrabold text-xs sm:text-sm shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap ${
-                  draftTimings.length > 0
-                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                    : 'bg-gray-900 hover:bg-gray-800 text-white'
-                }`}
+                onClick={cancelScrollRecording}
+                className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
+                title="Cancelar gravação"
               >
-                <Save className="w-4 h-4" />
-                <span>{savingTimings ? 'Salvando...' : 'Salvar'}</span>
+                <X className="w-3.5 h-3.5" />
+                <span>Cancelar</span>
               </button>
 
               <button
                 type="button"
-                onClick={exitSyncMode}
-                className="min-h-[40px] w-10 flex items-center justify-center rounded-xl bg-white hover:bg-gray-100 text-gray-600 border border-gray-200 cursor-pointer transition-colors"
-                title="Cancelar sincronização"
+                onClick={saveScrollRecording}
+                disabled={isSavingScrollSync}
+                className="h-7 px-3 flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+                title="Salvar leitura e sincronização"
               >
-                <X className="w-4 h-4" />
+                <Save className="w-3.5 h-3.5" />
+                <span>{isSavingScrollSync ? 'Salvando...' : 'Salvar'}</span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Aviso rápido de salvamento ou erro de sincronização */}
-      {syncNotice && (
-        <div
-          className={`px-4 py-2 text-xs font-bold text-center border-b z-20 ${
-            syncNotice.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-rose-50 text-rose-800 border-rose-200'
-          }`}
-        >
-          {syncNotice.text}
-        </div>
-      )}
+      {/* Aviso rápido de confirmação (Toast) */}
+      <AnimatePresence>
+        {scrollSyncToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-gray-900/95 text-white px-3.5 py-2 rounded-xl shadow-xl border border-orange-400/40 flex items-center gap-2 text-xs font-bold max-w-[90vw]"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{scrollSyncToast}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Área de Conteúdo + Zonas Laterais de Troca de Cifra */}
       <div className="relative flex-1 flex flex-col min-h-0">
-        {!isSyncMode && countdownStep === null && onPrev && (
+        {onPrev && !isRecordingScroll && (
           <div
             role="button"
             tabIndex={0}
@@ -2458,7 +2042,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           </div>
         )}
 
-        {!isSyncMode && countdownStep === null && onNext && (
+        {onNext && !isRecordingScroll && (
           <div
             role="button"
             tabIndex={0}
@@ -2481,15 +2065,12 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         <div 
           ref={scrollContainerRef}
           id="song-content-area"
-          onPointerDown={handleSongAreaPointerDown}
-          onClick={handleSongAreaClick}
-          className={`flex-1 overflow-auto bg-gray-50/30 transition-all duration-500 relative ${
-            !isSyncMode && savedTimings.length > 0 ? 'cursor-pointer' : ''
-          }`}
+          onScroll={handleScrollContainerScroll}
+          onTouchStart={handleManualInteractionDuringPlayback}
+          onWheel={handleManualInteractionDuringPlayback}
+          className="flex-1 overflow-auto bg-gray-50/30 transition-all duration-500 relative"
         >
-          <div className={`mx-auto max-w-5xl px-6 sm:px-10 py-6 md:py-8 columns-1 transition-all duration-300 ${
-            isKaraokeLayoutActive ? 'pb-44' : 'pb-32'
-          }`}>
+          <div className="mx-auto max-w-5xl px-6 sm:px-10 py-6 md:py-8 columns-1 transition-all duration-300 pb-44">
           <div className={isLyricsOnlyMode ? 'pb-2' : 'overflow-x-auto pb-2'}>
             <div
               style={{
@@ -2528,25 +2109,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 const nextIsLyric = i + 1 < displayLines.length && nextPlain.length > 0 && !isChordLine(displayLines[i + 1]);
                 const isSectionHeader = !isBlank && !isChords && (/^\[[^\]]+\]$/.test(plainLine) || /^Tom:\s*[A-G]/i.test(plainLine));
 
-                const isSyncable = isSyncableLyricLine(line, isChordLine);
-                const draftTiming = isSyncMode ? draftTimingMap.get(i) : undefined;
-                const draftPageNum = isSyncMode ? draftPageNumberMap.get(i) : undefined;
-                const playbackTiming = !isSyncMode ? savedTimingMap.get(i) : undefined;
-                const savedPageNum = !isSyncMode ? savedPageNumberMap.get(i) : undefined;
-                const isActiveKaraokeLine = !isSyncMode && activeLineId === i;
-                const isUpcomingPageTurn = !isSyncMode && nextPlaybackTiming?.id === i;
-                const isPassedKaraokeLine =
-                  !isSyncMode &&
-                  Boolean(playbackTiming) &&
-                  (isKaraokePlaying || currentTime > 0) &&
-                  currentTime >= playbackTiming!.endTime;
-
-                const isPairedActiveChord =
-                  !isSyncMode &&
-                  isChords &&
-                  activeLineId !== null &&
-                  activeLineId === i + 1;
-
                 let lineStyleClass = '';
                 if (isLyricsOnlyMode) {
                   if (isBlank) {
@@ -2561,9 +2123,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 } else if (isChords) {
                   const topGap = prevWasBlank || i === 0 ? 'mt-0.5' : 'mt-2.5';
                   const bottomGap = nextIsLyric ? 'mb-0 pb-0 leading-[1.06]' : 'mb-1 leading-[1.15]';
-                  lineStyleClass = isPairedActiveChord
-                    ? `text-orange-700 !text-orange-700 font-extrabold ${topGap} ${bottomGap}`
-                    : `text-chord-orange !text-chord-orange font-bold ${topGap} ${bottomGap}`;
+                  lineStyleClass = `text-chord-orange !text-chord-orange font-bold ${topGap} ${bottomGap}`;
                 } else if (isSectionHeader) {
                   lineStyleClass = `${i === 0 ? 'mt-0' : 'mt-3'} mb-1 text-orange-700 font-extrabold leading-[1.18]`;
                 } else {
@@ -2571,95 +2131,10 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   lineStyleClass = `text-gray-950 font-bold ${topGap} mb-1 leading-[1.16]`;
                 }
 
-                if (!isBlank && isSyncMode && isSyncable) {
-                  const topGap = prevIsChord ? 'mt-0' : 'mt-0.5';
-                  if (draftTiming) {
-                    lineStyleClass =
-                      `bg-emerald-50 text-emerald-950 border border-emerald-300 rounded-lg px-2 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors`;
-                  } else {
-                    lineStyleClass =
-                      `group text-gray-950 hover:bg-orange-50/90 hover:border-orange-300 border border-transparent rounded-lg px-1.5 py-0.5 ${topGap} mb-1 leading-[1.16] cursor-pointer transition-colors`;
-                  }
-                } else if (!isBlank && !isSyncMode && isSyncable && playbackTiming && (isKaraokePlaying || currentTime > 0)) {
-                  const topGap = isLyricsOnlyMode ? 'mt-0' : (prevIsChord ? 'mt-0' : 'mt-0.5');
-                  const lyricLeading = isLyricsOnlyMode ? 'leading-[1.48] mb-1.5' : 'leading-[1.16] mb-1';
-                  if (isActiveKaraokeLine) {
-                    lineStyleClass =
-                      `bg-orange-600 text-white rounded-lg px-2.5 py-0.5 ${topGap} ${lyricLeading} shadow-sm cursor-pointer transition-colors duration-200`;
-                  } else if (isUpcomingPageTurn) {
-                    lineStyleClass =
-                      `bg-amber-50/85 text-gray-950 border border-dashed border-amber-400 rounded-lg px-2 py-0.5 ${topGap} ${lyricLeading} cursor-pointer transition-colors duration-200`;
-                  } else if (isPassedKaraokeLine) {
-                    lineStyleClass =
-                      `text-emerald-800/80 bg-emerald-50/60 rounded-lg px-2 py-0.5 ${topGap} ${lyricLeading} cursor-pointer transition-colors duration-200`;
-                  } else {
-                    lineStyleClass =
-                      `text-gray-950 hover:bg-orange-50 rounded-lg px-1.5 py-0.5 ${topGap} ${lyricLeading} cursor-pointer transition-colors duration-200`;
-                  }
-                }
-
-                const handleLineClick = () => {
-                  if (isSyncMode && isSyncable) {
-                    markPagePhrase(i);
-                  }
-                };
-
-                const renderLineStatusBadge = () => {
-                  if (isSyncMode && draftTiming) {
-                    return (
-                      <span className="shrink-0 inline-flex items-center gap-1.5 font-mono tabular-nums text-[10px] font-extrabold text-emerald-800 bg-white/95 border border-emerald-300 pl-1.5 pr-1 py-0.5 rounded-md shadow-2xs">
-                        <span>
-                          Pág. {draftPageNum ?? ''} • {formatShortTime(draftTiming.startTime)} ↑
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeDraftPageMark(i);
-                          }}
-                          className="w-4 h-4 flex items-center justify-center rounded hover:bg-rose-100 text-emerald-700 hover:text-rose-700 transition-colors cursor-pointer"
-                          title="Remover marcação desta frase"
-                        >
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      </span>
-                    );
-                  }
-
-                  if (isSyncMode && isSyncable) {
-                    return (
-                      <span className="shrink-0 opacity-0 group-hover:opacity-100 text-[9.5px] font-bold uppercase tracking-wide text-orange-700 bg-orange-100/90 px-1.5 py-0.5 rounded-md transition-opacity">
-                        Marcar pág. ↑
-                      </span>
-                    );
-                  }
-
-                  if (!isSyncMode && isActiveKaraokeLine) {
-                    return (
-                      <span className="shrink-0 font-mono tabular-nums text-[10px] font-extrabold uppercase tracking-wide text-orange-950 bg-white/95 px-2 py-0.5 rounded-md shadow-2xs">
-                        Pág. {savedPageNum ?? ''} • {formatShortTime(playbackTiming!.startTime)}
-                      </span>
-                    );
-                  }
-
-                  if (!isSyncMode && isUpcomingPageTurn) {
-                    return (
-                      <span className="shrink-0 font-mono tabular-nums text-[9.5px] font-bold uppercase tracking-wide text-amber-800 bg-amber-100/90 border border-amber-300 px-1.5 py-0.5 rounded-md">
-                        Próx. pág. • {formatShortTime(playbackTiming!.startTime)} ↑
-                      </span>
-                    );
-                  }
-
-                  return null;
-                };
-
                 if (isBlank) {
                   return (
                     <div
                       key={i}
-                      ref={(el) => {
-                        lineRefs.current[i] = el;
-                      }}
                       className={lineStyleClass}
                       aria-hidden="true"
                     />
@@ -2676,10 +2151,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   return (
                     <div
                       key={i}
-                      ref={(el) => {
-                        lineRefs.current[i] = el;
-                      }}
-                      onClick={handleLineClick}
                       className={`relative flex items-center justify-between gap-3 ${
                         isLyricsOnlyMode ? 'whitespace-normal' : 'whitespace-pre'
                       } ${lineStyleClass}`}
@@ -2688,7 +2159,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                         className={isLyricsOnlyMode ? 'whitespace-normal break-words flex-1 min-w-0' : 'whitespace-pre shrink-0'}
                         dangerouslySetInnerHTML={{ __html: htmlToRender || '&nbsp;' }}
                       />
-                      {renderLineStatusBadge()}
                     </div>
                   );
                 }
@@ -2698,16 +2168,11 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   return (
                     <div
                       key={i}
-                      ref={(el) => {
-                        lineRefs.current[i] = el;
-                      }}
-                      onClick={handleLineClick}
                       className={`relative flex items-center justify-between gap-3 whitespace-normal ${lineStyleClass}`}
                     >
                       <div className="whitespace-normal break-words flex-1 min-w-0">
                         {cleanSingingLine}
                       </div>
-                      {renderLineStatusBadge()}
                     </div>
                   );
                 }
@@ -2717,10 +2182,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 return (
                   <div
                     key={i}
-                    ref={(el) => {
-                      lineRefs.current[i] = el;
-                    }}
-                    onClick={handleLineClick}
                     className={`relative flex items-center justify-between gap-3 whitespace-pre ${lineStyleClass}`}
                   >
                     <div className="whitespace-pre shrink-0">
@@ -2742,8 +2203,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                         return <span key={j}>{part}</span>;
                       })}
                     </div>
-
-                    {renderLineStatusBadge()}
                   </div>
                 );
               })}
@@ -2754,8 +2213,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       </div>
 
       {/* Floating Controls Bar (Font Size & Hide) on the Bottom Right */}
-      {!isKaraokePlaying && (
-        showControls ? (
+      {showControls ? (
           <div 
             onMouseEnter={() => setIsBarHoveredOrTouched(true)}
             onMouseLeave={() => setIsBarHoveredOrTouched(false)}
@@ -2815,25 +2273,24 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
               </button>
             )}
 
-            {/* 3. Botão Player Karaokê (na barra flutuante também para fácil acesso no modo tela cheia) */}
-            {savedTimings.length > 0 && !isSyncMode && (
+            {/* 3. Play / Sincronizar Rolagem */}
+            {activeScrollSync && !isRecordingScroll && (
               <button
                 type="button"
-                onClick={toggleKaraokePlayer}
-                className={`h-8 px-2.5 flex items-center justify-center gap-1 rounded-lg transition-all cursor-pointer border font-bold text-xs whitespace-nowrap ${
-                  isKaraokePlaying
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'text-orange-700 bg-orange-50 hover:bg-orange-100 border-orange-200 shadow-2xs'
+                onClick={handleTogglePlayback}
+                className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all cursor-pointer border ${
+                  isPlayingScroll
+                    ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
+                    : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 shadow-2xs'
                 }`}
-                title={isKaraokePlaying ? 'Pausar Player Karaokê' : 'Iniciar Player Karaokê'}
+                title={isPlayingScroll ? 'Pausar rolagem sincronizada' : 'Reproduzir rolagem sincronizada'}
               >
-                {isKaraokePlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>{isKaraokePlaying ? 'Pausar' : 'Player'}</span>
+                {isPlayingScroll ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
               </button>
             )}
 
             {/* Ocultar Cifra / Somente Letra (modo Playlist) */}
-            {isPlaylistMode && onToggleHideChords && !isSyncMode && (
+            {isPlaylistMode && onToggleHideChords && (
               <button
                 type="button"
                 onClick={onToggleHideChords}
@@ -2882,9 +2339,9 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
             </button>
           </div>
         )
-      )}
+      }
 
-      {/* Floating Draggable Player (com API do YouTube para sincronização de tempo) */}
+      {/* Floating Draggable Player do YouTube */}
       <AnimatePresence>
         {showPlayer && song.youtubeUrl && (
           <motion.div 
@@ -2927,29 +2384,24 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 </div>
               </div>
 
-              {/* Player Iframe gerenciado pela API do YouTube (com fallback se offline/bloqueado) */}
+              {/* Player Iframe do YouTube (com fallback off-line) */}
               <div className="aspect-video relative w-full bg-black select-auto">
                 {!isOnline ? (
                   <div className="w-full h-full flex flex-col items-center justify-center text-zinc-200 text-xs p-5 text-center bg-zinc-900 gap-2">
                     <Youtube className="w-7 h-7 text-orange-400 opacity-80" />
                     <p className="font-bold text-white">Vídeo indisponível no modo off-line</p>
                     <p className="text-[11px] text-zinc-400 leading-relaxed">
-                      A cifra e o Player Karaokê continuam funcionando normalmente sem internet.
+                      A cifra continua funcionando normalmente sem internet.
                     </p>
                   </div>
                 ) : youtubeVideoId ? (
-                  <>
-                    <div ref={ytMountRef} className="w-full h-full" />
-                    {ytApiFailed && (
-                      <iframe
-                        src={getYoutubeEmbedUrl(song.youtubeUrl) || ''}
-                        title="YouTube video player"
-                        className="absolute inset-0 w-full h-full border-0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                        allowFullScreen
-                      />
-                    )}
-                  </>
+                  <iframe
+                    src={getYoutubeEmbedUrl(song.youtubeUrl) || ''}
+                    title="YouTube video player"
+                    className="w-full h-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-white text-xs p-4 text-center bg-zinc-900">
                     Link do YouTube inválido
@@ -2957,117 +2409,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 )}
               </div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Popup de Contagem até 4 (Um, Dois, Três, Quatro) antes de iniciar a marcação da cifra */}
-      <AnimatePresence>
-        {countdownStep !== null && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Contagem para iniciar"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              transition={{ duration: 0.18 }}
-              className="w-full max-w-sm bg-white rounded-3xl border border-orange-200 shadow-2xl p-6 sm:p-7 text-center select-none"
-            >
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="text-xs font-bold text-orange-700 tracking-wide">
-                  Contagem inicial
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCountdownSoundEnabled((prev) => {
-                      const next = !prev;
-                      if (!next) stopCountdownAudio();
-                      return next;
-                    });
-                  }}
-                  className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 hover:bg-orange-50 text-gray-700 hover:text-orange-700 text-xs font-bold transition-colors cursor-pointer"
-                  title={countdownSoundEnabled ? 'Silenciar voz da contagem' : 'Ativar voz da contagem'}
-                >
-                  {countdownSoundEnabled ? (
-                    <>
-                      <Volume2 className="w-4 h-4 text-orange-600" />
-                      <span>Som</span>
-                    </>
-                  ) : (
-                    <>
-                      <VolumeX className="w-4 h-4 text-gray-400" />
-                      <span>Mudo</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <p className="text-sm font-bold text-gray-600 truncate mb-4">
-                {song.title}
-              </p>
-
-              <div className="py-3">
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={countdownStep}
-                    initial={{ opacity: 0, scale: 0.72 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 1.08 }}
-                    transition={{ duration: 0.18 }}
-                  >
-                    <div className="text-7xl sm:text-8xl font-black tabular-nums text-orange-600 leading-none">
-                      {countdownStep}
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-extrabold text-gray-900 mt-2">
-                      {COUNTDOWN_WORDS_PT[countdownStep]}
-                    </div>
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-
-              <div className="grid grid-cols-4 gap-2 my-5" aria-hidden="true">
-                {([1, 2, 3, 4] as CountdownStep[]).map((num) => (
-                  <div
-                    key={num}
-                    className={`h-2 rounded-full transition-colors duration-150 ${
-                      num <= countdownStep ? 'bg-orange-600' : 'bg-orange-100'
-                    }`}
-                  />
-                ))}
-              </div>
-
-              <p className="text-xs font-medium text-gray-500 mb-5">
-                {countdownMode === 'sync'
-                  ? 'O tempo vai iniciar logo após o 4 para você marcar.'
-                  : 'A cifra começará a ser marcada logo após o 4.'}
-              </p>
-
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={clearCountdownTimers}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={skipCountIn}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-sm shadow-sm active:scale-95 transition-all cursor-pointer whitespace-nowrap"
-                >
-                  Iniciar agora
-                </button>
-              </div>
-            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -5960,46 +5301,59 @@ export default function App() {
 
   const currentUserDoc = accessUsers.find(u => u.name === userIdentifier || u.id === userId);
 
-  const sanitizeSyncKey = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const scrollSyncOwnerKey = isMasterAdmin
+    ? 'master'
+    : userRole === 'admin'
+    ? sanitizeScrollSyncOwnerKey(userIdentifier || userId)
+    : sanitizeScrollSyncOwnerKey(currentUserDoc?.creatorName || currentUserDoc?.createdBy || 'master');
 
-  const { syncGroupKey, syncOwnerName } = (() => {
-    if (userRole === 'admin') {
-      if (isMasterAdmin || userIdentifier?.toLowerCase() === 'vilmardigital') {
-        return { syncGroupKey: 'master', syncOwnerName: userIdentifier || 'Vilmardigital' };
-      }
-      const adminDoc = accessUsers.find(
-        u => u.id === userId || u.name.toLowerCase() === (userIdentifier || '').toLowerCase()
-      );
-      const key = sanitizeSyncKey(adminDoc?.id || userId || `admin_${(userIdentifier || 'default').toLowerCase()}`);
-      return { syncGroupKey: key, syncOwnerName: userIdentifier || adminDoc?.name || null };
+  const handleSaveSongScrollSync = async (songId: string, scrollSyncData: ScrollSyncData | null) => {
+    if (userRole !== 'admin' || !db) return;
+    const targetSong = songs.find(s => s.id === songId) || viewingSong;
+    const nextByOwner: Record<string, ScrollSyncData | null> = {
+      ...(targetSong?.scrollSyncByOwner || {})
+    };
+    if (scrollSyncData) {
+      nextByOwner[scrollSyncOwnerKey] = scrollSyncData;
+    } else {
+      delete nextByOwner[scrollSyncOwnerKey];
     }
 
-    if (userRole === 'viewer') {
-      if (!currentUserDoc || userIdentifier === 'Público' || userIdentifier === 'Usuário Padrão') {
-        return { syncGroupKey: 'master', syncOwnerName: 'Vilmardigital' };
-      }
-      const creatorId = currentUserDoc.createdBy;
-      const creatorName = currentUserDoc.creatorName;
-      if (
-        !creatorId ||
-        creatorId === 'master' ||
-        creatorName?.toLowerCase() === 'vilmardigital' ||
-        creatorName?.toLowerCase() === 'master'
-      ) {
-        return { syncGroupKey: 'master', syncOwnerName: creatorName || 'Vilmardigital' };
-      }
-      const creatorDoc = accessUsers.find(
-        u => u.id === creatorId || (creatorName && u.name.toLowerCase() === creatorName.toLowerCase())
-      );
-      if (creatorDoc?.role === 'master') {
-        return { syncGroupKey: 'master', syncOwnerName: creatorDoc.name || creatorName || 'Vilmardigital' };
-      }
-      const key = sanitizeSyncKey(creatorDoc?.id || creatorId || `admin_${(creatorName || 'master').toLowerCase()}`);
-      return { syncGroupKey: key, syncOwnerName: creatorName || creatorDoc?.name || null };
+    const updatePayload: Record<string, any> = {
+      scrollSyncByOwner: nextByOwner,
+      updatedAt: serverTimestamp()
+    };
+    if (isMasterAdmin || !targetSong?.scrollSync) {
+      updatePayload.scrollSync = scrollSyncData;
     }
 
-    return { syncGroupKey: 'master', syncOwnerName: null };
-  })();
+    setSongs(prev =>
+      prev.map(s =>
+        s.id === songId
+          ? {
+              ...s,
+              scrollSyncByOwner: nextByOwner,
+              ...(isMasterAdmin || !s.scrollSync ? { scrollSync: scrollSyncData } : {})
+            }
+          : s
+      )
+    );
+    setViewingSong(prev =>
+      prev && prev.id === songId
+        ? {
+            ...prev,
+            scrollSyncByOwner: nextByOwner,
+            ...(isMasterAdmin || !prev.scrollSync ? { scrollSync: scrollSyncData } : {})
+          }
+        : prev
+    );
+
+    try {
+      await awaitOfflineSafe(updateDoc(doc(db, 'songs', songId), updatePayload));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `songs/${songId}`);
+    }
+  };
 
   const normalizeSearchText = (text: string) =>
     (text || '')
@@ -9672,26 +9026,14 @@ export default function App() {
           <FullScreenSong 
             song={songs.find(s => s.id === viewingSong.id) || viewingSong} 
             onClose={() => setViewingSong(null)} 
-            userRole={userRole}
-            isMasterAdmin={isMasterAdmin}
-            syncGroupKey={syncGroupKey}
-            syncOwnerName={syncOwnerName}
             isPlaylistMode={viewMode === 'view-playlist'}
             hideChords={viewMode === 'view-playlist' && playlistLyricsOnly}
             onToggleHideChords={() => setPlaylistLyricsOnly((prev) => !prev)}
+            scrollSyncOwnerKey={scrollSyncOwnerKey}
+            canSaveToCloud={userRole === 'admin'}
+            onSaveScrollSync={handleSaveSongScrollSync}
             initialTranspose={viewMode === 'view-playlist' && selectedPlaylist ? (selectedPlaylist.transpositions?.[viewingSong.id] || 0) : 0}
             onTransposeChange={(val) => handleTransposeChange(viewingSong.id, val)}
-            onTimingsSaved={(songId, timings, ownerKey) => {
-              setViewingSong((prev) => {
-                if (!prev || prev.id !== songId) return prev;
-                const nextMap = { ...(prev.timingsByOwner || {}), [ownerKey]: timings };
-                return {
-                  ...prev,
-                  timingsByOwner: nextMap,
-                  ...(ownerKey === 'master' ? { timings } : {})
-                };
-              });
-            }}
             onPrev={currentPlaylistSongIndex > 0 && viewMode === 'view-playlist' ? () => {
               const prevIndex = currentPlaylistSongIndex - 1;
               setCurrentPlaylistSongIndex(prevIndex);

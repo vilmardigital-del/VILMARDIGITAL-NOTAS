@@ -42,6 +42,14 @@
           "type": "object",
           "description": "Mapa de sincronias por identificador de administrador/grupo (ownerKey -> array de tempos)."
         },
+        "scrollSync": {
+          "type": "object",
+          "description": "Gravação sincronizada da rolagem da cifra por toque/leitura (duração e keyframes de tempo/posição)."
+        },
+        "scrollSyncByOwner": {
+          "type": "object",
+          "description": "Mapa de gravações de rolagem por identificador de administrador/grupo."
+        },
         "ownerId": {
           "type": "string",
           "description": "The user ID of the owner."

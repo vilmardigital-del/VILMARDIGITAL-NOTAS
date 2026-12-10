@@ -14,6 +14,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidScrollSync(sync) {
+      return sync is map &&
+             sync.keys().hasAll(['duration', 'keyframes']) &&
+             (sync.duration is int || sync.duration is float) &&
+             sync.duration >= 0 && sync.duration <= 3600 &&
+             sync.keyframes is list &&
+             sync.keyframes.size() >= 1 && sync.keyframes.size() <= 3000 &&
+             (!('refMaxScroll' in sync) || sync.refMaxScroll is int || sync.refMaxScroll is float) &&
+             (!('fontSize' in sync) || sync.fontSize is int || sync.fontSize is float) &&
+             (!('updatedAt' in sync) || sync.updatedAt is int || sync.updatedAt is float);
+    }
+
     function isValidSong(data) {
       return data.keys().hasAll(['title', 'content', 'category']) &&
              data.title is string && data.title.size() <= 200 &&
@@ -21,7 +33,9 @@ service cloud.firestore {
              data.category in ["Entrada", "Ato penitência", "Perdão", "Glória", "Santo", "Aleluia", "Salmos", "Cordeiro", "Comum", "Ofertório", "Comunhão", "Final", "Grupo de Oração", "Espírito Santo", "Louvor", "Mariana", "Entrega", "Adoração", "Amor de Deus", "Salvação", "Fé", "Senhorio de Jesus", "Cura interior", "Perseverança", "Promessa do Pai"] &&
              (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() <= 500)) &&
              (!('timings' in data) || data.timings is list) &&
-             (!('timingsByOwner' in data) || data.timingsByOwner is map);
+             (!('timingsByOwner' in data) || data.timingsByOwner is map) &&
+             (!('scrollSync' in data) || data.scrollSync == null || isValidScrollSync(data.scrollSync)) &&
+             (!('scrollSyncByOwner' in data) || data.scrollSyncByOwner == null || data.scrollSyncByOwner is map);
     }
 
     function isValidPlaylist(data) {

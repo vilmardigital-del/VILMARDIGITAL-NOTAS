@@ -28,6 +28,19 @@ export const CATEGORIES: Category[] = [
   'Promessa do Pai'
 ];
 
+export interface ScrollSyncKeyframe {
+  t: number;
+  r: number;
+}
+
+export interface ScrollSyncData {
+  duration: number;
+  refMaxScroll?: number;
+  fontSize?: number;
+  updatedAt?: number;
+  keyframes: ScrollSyncKeyframe[];
+}
+
 export interface Song {
   id: string;
   title: string;
@@ -43,6 +56,8 @@ export interface Song {
   updatedAt: any;
   timings?: Array<{ id: number; startTime: number; endTime: number }>;
   timingsByOwner?: Record<string, Array<{ id: number; startTime: number; endTime: number }>>;
+  scrollSync?: ScrollSyncData | null;
+  scrollSyncByOwner?: Record<string, ScrollSyncData | null>;
 }
 
 export interface Playlist {

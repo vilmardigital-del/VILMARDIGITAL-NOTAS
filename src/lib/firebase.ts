@@ -6,6 +6,8 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   Firestore,
+  doc,
+  getDocFromServer,
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfigJSON from '../../firebase-applet-config.json';
@@ -55,3 +57,16 @@ function createFirestore(): Firestore {
 export const db = createFirestore();
 export const auth = app ? getAuth(app) : (null as any);
 export const storage = app ? getStorage(app) : (null as any);
+
+async function testConnection() {
+  if (!db || typeof navigator !== 'undefined' && !navigator.onLine) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+testConnection();

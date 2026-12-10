@@ -70,6 +70,8 @@ import {
   Pause,
   Save,
   ArrowUp,
+  ArrowDown,
+  BellRing,
   Clock,
   CheckCircle2,
   RotateCcw,
@@ -102,11 +104,13 @@ import { db, auth, storage } from './lib/firebase';
 import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe } from './types';
 import {
   appendScrollKeyframe,
+  extractScrollMovementCues,
   finalizeScrollKeyframes,
   formatScrollSyncTime,
   interpolateScrollRatio,
   readLocalScrollSync,
   sanitizeScrollSyncOwnerKey,
+  ScrollMovementCue,
   writeLocalScrollSync
 } from './lib/scrollSyncUtils';
 import { getSantoDoDia, getReflexaoEspiritual } from './santos_db';
@@ -1367,16 +1371,33 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     return null;
   }, [song.scrollSync, song.scrollSyncByOwner, scrollSyncOwnerKey, localSavedScrollSync]);
 
+  const [countdownStep, setCountdownStep] = useState<1 | 2 | 3 | 4 | null>(null);
   const [isRecordingScroll, setIsRecordingScroll] = useState(false);
   const [isRecordingPaused, setIsRecordingPaused] = useState(false);
   const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
   const [recordingMovesCount, setRecordingMovesCount] = useState(0);
+  const [recordingCues, setRecordingCues] = useState<ScrollMovementCue[]>([]);
   const [recordingNoOverflowHint, setRecordingNoOverflowHint] = useState(false);
   const [isSavingScrollSync, setIsSavingScrollSync] = useState(false);
 
   const [isPlayingScroll, setIsPlayingScroll] = useState(false);
+  const [playbackCueAlert, setPlaybackCueAlert] = useState<{
+    cueId: number;
+    phase: 'warning' | 'moving';
+    direction: 'down' | 'up';
+    secondsLeft: number;
+  } | null>(null);
   const [confirmClearSync, setConfirmClearSync] = useState(false);
   const [scrollSyncToast, setScrollSyncToast] = useState<string | null>(null);
+  const [scrollMetrics, setScrollMetrics] = useState<{ maxScroll: number; clientHeight: number }>({
+    maxScroll: 0,
+    clientHeight: 0
+  });
+
+  const savedMovementCues = useMemo<ScrollMovementCue[]>(() => {
+    if (!activeScrollSync?.keyframes) return [];
+    return extractScrollMovementCues(activeScrollSync.keyframes);
+  }, [activeScrollSync]);
 
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showSyncToast = useCallback((msg: string) => {
@@ -1394,12 +1415,36 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   const recKeyframesRef = useRef<ScrollSyncKeyframe[]>([]);
   const recTimerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recSettleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastRecordedCueCountRef = useRef(0);
 
   const isPlayingScrollRef = useRef(false);
   const playRafRef = useRef<number | null>(null);
   const playStartPerfRef = useRef(0);
   const playOffsetSecRef = useRef(0);
   const isProgrammaticScrollRef = useRef(false);
+  const lastCueAlertKeyRef = useRef<string>('');
+
+  const updateScrollMetrics = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const clientHeight = el.clientHeight;
+    setScrollMetrics((prev) =>
+      prev.maxScroll === maxScroll && prev.clientHeight === clientHeight
+        ? prev
+        : { maxScroll, clientHeight }
+    );
+  }, []);
+
+  useEffect(() => {
+    updateScrollMetrics();
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => updateScrollMetrics());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateScrollMetrics, fontSize, displayContent, hideChords, song.id]);
 
   const getContainerScrollInfo = useCallback(() => {
     const el = scrollContainerRef.current;
@@ -1422,9 +1467,19 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     });
   }, []);
 
+  const stopCountdown = useCallback(() => {
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    setCountdownStep(null);
+  }, []);
+
   const stopScrollPlayback = useCallback((resetOffset = false) => {
     isPlayingScrollRef.current = false;
     setIsPlayingScroll(false);
+    lastCueAlertKeyRef.current = '';
+    setPlaybackCueAlert(null);
     if (playRafRef.current !== null) {
       cancelAnimationFrame(playRafRef.current);
       playRafRef.current = null;
@@ -1447,16 +1502,19 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   }, []);
 
   const cancelScrollRecording = useCallback(() => {
+    stopCountdown();
     stopRecordingTimers();
     isRecordingScrollRef.current = false;
     recPausedRef.current = false;
     recKeyframesRef.current = [];
+    lastRecordedCueCountRef.current = 0;
     setIsRecordingScroll(false);
     setIsRecordingPaused(false);
     setRecordingElapsedSec(0);
     setRecordingMovesCount(0);
+    setRecordingCues([]);
     setRecordingNoOverflowHint(false);
-  }, [stopRecordingTimers]);
+  }, [stopCountdown, stopRecordingTimers]);
 
   // Reset recording & playback cleanly when changing songs or unmounting
   useEffect(() => {
@@ -1474,7 +1532,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     return recAccumulatedSecRef.current + (performance.now() - recStartPerfRef.current) / 1000;
   }, []);
 
-  const startScrollRecording = useCallback(() => {
+  const beginActualScrollRecording = useCallback(() => {
+    stopCountdown();
     stopScrollPlayback(true);
     stopRecordingTimers();
 
@@ -1482,10 +1541,12 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       scrollContainerRef.current.scrollTo({ top: 0 });
     }
 
+    updateScrollMetrics();
     const { maxScroll } = getContainerScrollInfo();
     setRecordingNoOverflowHint(maxScroll <= 4);
 
     recKeyframesRef.current = [{ t: 0, r: 0 }];
+    lastRecordedCueCountRef.current = 0;
     recAccumulatedSecRef.current = 0;
     recStartPerfRef.current = performance.now();
     recPausedRef.current = false;
@@ -1494,6 +1555,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     setIsRecordingPaused(false);
     setRecordingElapsedSec(0);
     setRecordingMovesCount(0);
+    setRecordingCues([]);
     setIsRecordingScroll(true);
 
     recTimerIntervalRef.current = setInterval(() => {
@@ -1503,7 +1565,34 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       const { maxScroll: currMax } = getContainerScrollInfo();
       setRecordingNoOverflowHint(currMax <= 4);
     }, 250);
-  }, [getContainerScrollInfo, stopRecordingTimers, stopScrollPlayback]);
+  }, [stopCountdown, stopScrollPlayback, stopRecordingTimers, updateScrollMetrics, getContainerScrollInfo]);
+
+  const startScrollRecording = useCallback(() => {
+    stopCountdown();
+    stopScrollPlayback(true);
+    stopRecordingTimers();
+    setShowControls(false);
+
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ top: 0 });
+    }
+
+    let beat: 1 | 2 | 3 | 4 = 1;
+    setCountdownStep(1);
+    countdownIntervalRef.current = setInterval(() => {
+      if (beat < 4) {
+        beat = (beat + 1) as 1 | 2 | 3 | 4;
+        setCountdownStep(beat);
+      } else {
+        if (countdownIntervalRef.current) {
+          clearInterval(countdownIntervalRef.current);
+          countdownIntervalRef.current = null;
+        }
+        setCountdownStep(null);
+        beginActualScrollRecording();
+      }
+    }, 700);
+  }, [stopCountdown, stopScrollPlayback, stopRecordingTimers, beginActualScrollRecording]);
 
   const togglePauseScrollRecording = useCallback(() => {
     if (!isRecordingScrollRef.current) return;
@@ -1511,6 +1600,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       const elapsed = recAccumulatedSecRef.current + (performance.now() - recStartPerfRef.current) / 1000;
       const { ratio } = getContainerScrollInfo();
       appendScrollKeyframe(recKeyframesRef.current, elapsed, ratio, true);
+      setRecordingCues(extractScrollMovementCues(recKeyframesRef.current));
       recAccumulatedSecRef.current = elapsed;
       recPausedRef.current = true;
       setIsRecordingPaused(true);
@@ -1588,6 +1678,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     playOffsetSecRef.current = elapsed;
     isPlayingScrollRef.current = false;
     setIsPlayingScroll(false);
+    lastCueAlertKeyRef.current = '';
+    setPlaybackCueAlert(null);
     if (playRafRef.current !== null) {
       cancelAnimationFrame(playRafRef.current);
       playRafRef.current = null;
@@ -1595,7 +1687,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   }, []);
 
   const runPlaybackLoop = useCallback(
-    (syncData: ScrollSyncData) => {
+    (syncData: ScrollSyncData, cues: ScrollMovementCue[]) => {
       if (playRafRef.current !== null) {
         cancelAnimationFrame(playRafRef.current);
       }
@@ -1611,6 +1703,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           playOffsetSecRef.current = syncData.duration;
           isPlayingScrollRef.current = false;
           setIsPlayingScroll(false);
+          lastCueAlertKeyRef.current = '';
+          setPlaybackCueAlert(null);
           playRafRef.current = null;
           showSyncToast('Leitura sincronizada concluída!');
           return;
@@ -1618,6 +1712,44 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
         const ratio = interpolateScrollRatio(syncData.keyframes, elapsed);
         applyScrollRatio(ratio);
+
+        // Detectar movimentação atual ou aviso prévio (2.5s antes da página rolar)
+        let matchedAlert: {
+          cueId: number;
+          phase: 'warning' | 'moving';
+          direction: 'down' | 'up';
+          secondsLeft: number;
+        } | null = null;
+
+        for (let i = 0; i < cues.length; i++) {
+          const cue = cues[i];
+          if (elapsed >= cue.startTime && elapsed <= cue.endTime) {
+            matchedAlert = {
+              cueId: cue.id,
+              phase: 'moving',
+              direction: cue.direction,
+              secondsLeft: 0
+            };
+            break;
+          }
+          if (elapsed >= cue.startTime - 2.5 && elapsed < cue.startTime) {
+            matchedAlert = {
+              cueId: cue.id,
+              phase: 'warning',
+              direction: cue.direction,
+              secondsLeft: Math.max(1, Math.ceil(cue.startTime - elapsed))
+            };
+            break;
+          }
+        }
+
+        const alertKey = matchedAlert
+          ? `${matchedAlert.cueId}:${matchedAlert.phase}:${matchedAlert.secondsLeft}`
+          : '';
+        if (alertKey !== lastCueAlertKeyRef.current) {
+          lastCueAlertKeyRef.current = alertKey;
+          setPlaybackCueAlert(matchedAlert);
+        }
 
         playRafRef.current = requestAnimationFrame(tick);
       };
@@ -1632,8 +1764,10 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       if (!activeScrollSync || activeScrollSync.keyframes.length === 0) return;
       if (isRecordingScrollRef.current) return;
 
+      stopCountdown();
       setConfirmClearSync(false);
       setShowControls(false);
+      updateScrollMetrics();
 
       let startOffset = fromBeginning ? 0 : playOffsetSecRef.current;
       if (startOffset >= activeScrollSync.duration - 0.15) {
@@ -1646,9 +1780,9 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       playStartPerfRef.current = performance.now();
       isPlayingScrollRef.current = true;
       setIsPlayingScroll(true);
-      runPlaybackLoop(activeScrollSync);
+      runPlaybackLoop(activeScrollSync, savedMovementCues);
     },
-    [activeScrollSync, applyScrollRatio, runPlaybackLoop]
+    [activeScrollSync, applyScrollRatio, runPlaybackLoop, savedMovementCues, stopCountdown, updateScrollMetrics]
   );
 
   const handleTogglePlayback = useCallback(() => {
@@ -1674,6 +1808,20 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     showSyncToast('Sincronização de rolagem removida.');
   }, [stopScrollPlayback, song.id, onSaveScrollSync, canSaveToCloud, showSyncToast]);
 
+  const syncRecordingCuesLive = useCallback(() => {
+    const cues = extractScrollMovementCues(recKeyframesRef.current);
+    setRecordingCues(cues);
+    if (cues.length > lastRecordedCueCountRef.current) {
+      const latest = cues[cues.length - 1];
+      lastRecordedCueCountRef.current = cues.length;
+      showSyncToast(
+        latest.direction === 'up'
+          ? `Marcação #${latest.id} registrada (Subir ↑)`
+          : `Marcação #${latest.id} registrada (Rolar ↓)`
+      );
+    }
+  }, [showSyncToast]);
+
   const handleScrollContainerScroll = useCallback(() => {
     if (isRecordingScrollRef.current && !recPausedRef.current) {
       const { ratio } = getContainerScrollInfo();
@@ -1691,7 +1839,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         const settled = getContainerScrollInfo();
         const settledT = getCurrentRecordingSec();
         appendScrollKeyframe(recKeyframesRef.current, settledT, settled.ratio, true);
-      }, 110);
+        syncRecordingCuesLive();
+      }, 140);
       return;
     }
 
@@ -1699,7 +1848,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       pauseScrollPlayback();
       showSyncToast('Rolagem pausada ao tocar na tela. Aperte Play para continuar.');
     }
-  }, [getContainerScrollInfo, getCurrentRecordingSec, pauseScrollPlayback, showSyncToast]);
+  }, [getContainerScrollInfo, getCurrentRecordingSec, pauseScrollPlayback, showSyncToast, syncRecordingCuesLive]);
 
   const handleManualInteractionDuringPlayback = useCallback(() => {
     if (isPlayingScrollRef.current) {
@@ -1950,11 +2099,11 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   </span>
                 </div>
                 <p className="text-[11px] font-medium text-gray-600 truncate">
-                  {recordingNoOverflowHint
+                {recordingNoOverflowHint
                     ? 'Aumente a fonte (A+) se a cifra couber inteira na tela sem rolar.'
-                    : recordingMovesCount === 0
-                    ? 'Cante e toque rolando a cifra. Pode voltar ao topo para 2ª leitura!'
-                    : `${recordingMovesCount} movimentos registrados — role livremente para cima ou baixo.`}
+                    : recordingCues.length === 0 && recordingMovesCount === 0
+                    ? 'Cante e toque rolando a cifra. Cada movimentação ganha uma marcação!'
+                    : `${recordingCues.length} ${recordingCues.length === 1 ? 'marcação' : 'marcações'} de página registradas — role para cima ou baixo.`}
                 </p>
               </div>
             </div>
@@ -2005,6 +2154,85 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         )}
       </AnimatePresence>
 
+      {/* Contagem 1 a 4 antes de iniciar a gravação */}
+      <AnimatePresence>
+        {countdownStep !== null && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              key={countdownStep}
+              initial={{ scale: 0.75, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 20 }}
+              className="bg-white rounded-3xl shadow-2xl border-2 border-orange-300 px-8 py-7 flex flex-col items-center text-center max-w-xs w-full"
+            >
+              <span className="text-[11px] font-black uppercase tracking-widest text-orange-600 mb-2">
+                Prepare-se para cantar
+              </span>
+              <div className="w-24 h-24 rounded-full bg-gradient-to-br from-orange-500 to-rose-600 text-white flex items-center justify-center text-5xl font-black shadow-lg mb-3 tabular-nums">
+                {countdownStep}
+              </div>
+              <p className="text-xs font-bold text-gray-600 mb-4">
+                A gravação da rolagem começa após o 4...
+              </p>
+              <div className="flex items-center gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={stopCountdown}
+                  className="flex-1 h-9 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={beginActualScrollRecording}
+                  className="flex-1 h-9 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-black cursor-pointer transition-colors shadow-xs"
+                >
+                  Começar Agora
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Aviso visual discreto de movimentação durante a reprodução */}
+      <AnimatePresence>
+        {isPlayingScroll && playbackCueAlert && (
+          <motion.div
+            key={`${playbackCueAlert.cueId}-${playbackCueAlert.phase}`}
+            initial={{ opacity: 0, y: -8, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.95 }}
+            className={`fixed top-10 right-3 z-40 pointer-events-none px-2.5 py-1 rounded-full shadow-lg border flex items-center gap-1.5 text-[11px] font-black whitespace-nowrap ${
+              playbackCueAlert.phase === 'warning'
+                ? 'bg-amber-500 text-white border-amber-200 animate-pulse'
+                : 'bg-emerald-600 text-white border-emerald-200'
+            }`}
+          >
+            <BellRing className="w-3 h-3 shrink-0" />
+            {playbackCueAlert.direction === 'up' ? (
+              <ArrowUp className="w-3 h-3 shrink-0" />
+            ) : (
+              <ArrowDown className="w-3 h-3 shrink-0" />
+            )}
+            <span>
+              {playbackCueAlert.phase === 'warning'
+                ? playbackCueAlert.direction === 'up'
+                  ? `Vai subir (${playbackCueAlert.secondsLeft}s)`
+                  : `Vai rolar (${playbackCueAlert.secondsLeft}s)`
+                : playbackCueAlert.direction === 'up'
+                ? 'Subindo'
+                : 'Rolando'}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Aviso rápido de confirmação (Toast) */}
       <AnimatePresence>
         {scrollSyncToast && (
@@ -2012,7 +2240,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-gray-900/95 text-white px-3.5 py-2 rounded-xl shadow-xl border border-orange-400/40 flex items-center gap-2 text-xs font-bold max-w-[90vw]"
+            className="fixed top-26 left-1/2 -translate-x-1/2 z-50 bg-gray-900/95 text-white px-3.5 py-2 rounded-xl shadow-xl border border-orange-400/40 flex items-center gap-2 text-xs font-bold max-w-[90vw] pointer-events-none"
           >
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>{scrollSyncToast}</span>
@@ -2022,7 +2250,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
       {/* Área de Conteúdo + Zonas Laterais de Troca de Cifra */}
       <div className="relative flex-1 flex flex-col min-h-0">
-        {onPrev && !isRecordingScroll && (
+        {onPrev && !isRecordingScroll && countdownStep === null && (
           <div
             role="button"
             tabIndex={0}
@@ -2042,7 +2270,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           </div>
         )}
 
-        {onNext && !isRecordingScroll && (
+        {onNext && !isRecordingScroll && countdownStep === null && (
           <div
             role="button"
             tabIndex={0}
@@ -2070,7 +2298,55 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           onWheel={handleManualInteractionDuringPlayback}
           className="flex-1 overflow-auto bg-gray-50/30 transition-all duration-500 relative"
         >
-          <div className="mx-auto max-w-5xl px-6 sm:px-10 py-6 md:py-8 columns-1 transition-all duration-300 pb-44">
+          <div className="mx-auto max-w-5xl px-6 sm:px-10 py-6 md:py-8 columns-1 transition-all duration-300 pb-44 relative">
+          {/* Pontos de marcação no início da frase na parte de cima onde a cifra foi rolada */}
+          {(() => {
+            const cuesToRender = isRecordingScroll ? recordingCues : savedMovementCues;
+            if (cuesToRender.length === 0 || scrollMetrics.maxScroll <= 0) return null;
+            const seenBuckets = new Map<number, number>();
+            return cuesToRender.map((cue) => {
+              const targetRatio = isRecordingScroll ? cue.toRatio : cue.fromRatio;
+              const baseTop = Math.round(targetRatio * scrollMetrics.maxScroll + 26);
+              const bucket = Math.round(baseTop / 22);
+              const stackCount = seenBuckets.get(bucket) || 0;
+              seenBuckets.set(bucket, stackCount + 1);
+              const topPx = baseTop + stackCount * 16;
+
+              const isAlertForCue = playbackCueAlert?.cueId === cue.id;
+              const isWarning = isAlertForCue && playbackCueAlert?.phase === 'warning';
+              const isMoving = isAlertForCue && playbackCueAlert?.phase === 'moving';
+
+              return (
+                <div
+                  key={`cue-marker-${cue.id}`}
+                  style={{ top: `${topPx}px` }}
+                  title={`Marcação ${cue.id} (${cue.direction === 'up' ? 'Subir' : 'Rolar'}) · ${formatScrollSyncTime(cue.startTime)}`}
+                  className="absolute left-2 sm:left-4 z-10 pointer-events-none select-none flex items-center"
+                >
+                  <span className="relative flex items-center justify-center w-4 h-4">
+                    {(isWarning || isMoving) && (
+                      <span
+                        className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${
+                          isWarning ? 'bg-amber-400' : 'bg-emerald-400'
+                        }`}
+                      />
+                    )}
+                    <span
+                      className={`relative inline-flex rounded-full transition-all ${
+                        isWarning
+                          ? 'w-3.5 h-3.5 bg-amber-500 ring-2 ring-amber-200 shadow-md'
+                          : isMoving
+                          ? 'w-3.5 h-3.5 bg-emerald-500 ring-2 ring-emerald-200 shadow-md'
+                          : isRecordingScroll
+                          ? 'w-3 h-3 bg-orange-600 ring-2 ring-orange-200 shadow-xs'
+                          : 'w-2.5 h-2.5 bg-orange-500/85 ring-2 ring-orange-200/90'
+                      }`}
+                    />
+                  </span>
+                </div>
+              );
+            });
+          })()}
           <div className={isLyricsOnlyMode ? 'pb-2' : 'overflow-x-auto pb-2'}>
             <div
               style={{

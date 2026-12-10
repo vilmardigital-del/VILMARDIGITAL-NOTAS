@@ -174,6 +174,87 @@ export const interpolateScrollRatio = (
   return clamp(k0.r + alpha * (k1.r - k0.r), 0, 1);
 };
 
+export interface ScrollMovementCue {
+  id: number;
+  startTime: number;
+  endTime: number;
+  fromRatio: number;
+  toRatio: number;
+  direction: 'down' | 'up';
+}
+
+export const extractScrollMovementCues = (
+  keyframes: ScrollSyncKeyframe[]
+): ScrollMovementCue[] => {
+  if (!keyframes || keyframes.length < 2) return [];
+
+  const cues: ScrollMovementCue[] = [];
+  let inMove = false;
+  let moveStartT = 0;
+  let moveEndT = 0;
+  let moveFromR = keyframes[0].r;
+  let moveToR = keyframes[0].r;
+  let moveDir: 'down' | 'up' = 'down';
+
+  const flushMove = () => {
+    if (!inMove) return;
+    if (Math.abs(moveToR - moveFromR) >= 0.008) {
+      cues.push({
+        id: cues.length + 1,
+        startTime: roundT(moveStartT),
+        endTime: roundT(Math.max(moveStartT + 0.1, moveEndT)),
+        fromRatio: roundR(moveFromR),
+        toRatio: roundR(moveToR),
+        direction: moveDir,
+      });
+    }
+    inMove = false;
+  };
+
+  for (let i = 1; i < keyframes.length; i++) {
+    const prev = keyframes[i - 1];
+    const curr = keyframes[i];
+    const dt = curr.t - prev.t;
+    const dr = curr.r - prev.r;
+    const absDr = Math.abs(dr);
+
+    const isMovingSegment = absDr >= 0.003;
+    if (!isMovingSegment) {
+      if (inMove && dt >= 0.35) {
+        flushMove();
+      } else if (inMove) {
+        moveEndT = curr.t;
+      }
+      continue;
+    }
+
+    const segDir: 'down' | 'up' = dr >= 0 ? 'down' : 'up';
+
+    if (!inMove) {
+      inMove = true;
+      moveStartT = prev.t;
+      moveEndT = curr.t;
+      moveFromR = prev.r;
+      moveToR = curr.r;
+      moveDir = segDir;
+    } else if (segDir !== moveDir || prev.t - moveEndT >= 0.35) {
+      flushMove();
+      inMove = true;
+      moveStartT = prev.t;
+      moveEndT = curr.t;
+      moveFromR = prev.r;
+      moveToR = curr.r;
+      moveDir = segDir;
+    } else {
+      moveEndT = curr.t;
+      moveToR = curr.r;
+    }
+  }
+
+  flushMove();
+  return cues;
+};
+
 const LOCAL_SCROLL_SYNC_PREFIX = 'cifras_scroll_sync_v1_';
 
 export const readLocalScrollSync = (songId: string): ScrollSyncData | null => {

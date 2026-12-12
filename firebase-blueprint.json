@@ -44,7 +44,7 @@
         },
         "scrollSync": {
           "type": "object",
-          "description": "Gravação sincronizada da rolagem da cifra por toque/leitura (duração e keyframes de tempo/posição)."
+          "description": "Gravação sincronizada da rolagem da cifra por marcação de frases/toque (duração, keyframes e phraseMarks)."
         },
         "scrollSyncByOwner": {
           "type": "object",

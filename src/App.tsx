@@ -101,7 +101,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence, useDragControls } from 'motion/react';
 import { db, auth, storage } from './lib/firebase';
-import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe } from './types';
+import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark } from './types';
 import {
   appendScrollKeyframe,
   extractScrollMovementCues,
@@ -1377,12 +1377,14 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
   const [recordingMovesCount, setRecordingMovesCount] = useState(0);
   const [recordingCues, setRecordingCues] = useState<ScrollMovementCue[]>([]);
+  const [recordingPhraseMarks, setRecordingPhraseMarks] = useState<ScrollSyncPhraseMark[]>([]);
   const [recordingNoOverflowHint, setRecordingNoOverflowHint] = useState(false);
   const [isSavingScrollSync, setIsSavingScrollSync] = useState(false);
 
   const [isPlayingScroll, setIsPlayingScroll] = useState(false);
   const [playbackCueAlert, setPlaybackCueAlert] = useState<{
     cueId: number;
+    lineIndex: number | null;
     phase: 'warning' | 'moving';
     direction: 'down' | 'up';
     secondsLeft: number;
@@ -1413,10 +1415,13 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   const recStartPerfRef = useRef(0);
   const recAccumulatedSecRef = useRef(0);
   const recKeyframesRef = useRef<ScrollSyncKeyframe[]>([]);
+  const recPhraseMarksRef = useRef<ScrollSyncPhraseMark[]>([]);
   const recTimerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recSettleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastRecordedCueCountRef = useRef(0);
+  const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const lineTapStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const isPlayingScrollRef = useRef(false);
   const playRafRef = useRef<number | null>(null);
@@ -1507,12 +1512,14 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     isRecordingScrollRef.current = false;
     recPausedRef.current = false;
     recKeyframesRef.current = [];
+    recPhraseMarksRef.current = [];
     lastRecordedCueCountRef.current = 0;
     setIsRecordingScroll(false);
     setIsRecordingPaused(false);
     setRecordingElapsedSec(0);
     setRecordingMovesCount(0);
     setRecordingCues([]);
+    setRecordingPhraseMarks([]);
     setRecordingNoOverflowHint(false);
   }, [stopCountdown, stopRecordingTimers]);
 
@@ -1546,6 +1553,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     setRecordingNoOverflowHint(maxScroll <= 4);
 
     recKeyframesRef.current = [{ t: 0, r: 0 }];
+    recPhraseMarksRef.current = [];
     lastRecordedCueCountRef.current = 0;
     recAccumulatedSecRef.current = 0;
     recStartPerfRef.current = performance.now();
@@ -1556,6 +1564,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     setRecordingElapsedSec(0);
     setRecordingMovesCount(0);
     setRecordingCues([]);
+    setRecordingPhraseMarks([]);
     setIsRecordingScroll(true);
 
     recTimerIntervalRef.current = setInterval(() => {
@@ -1618,6 +1627,66 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     el.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleUndoLastPhraseMark = useCallback(() => {
+    if (!isRecordingScrollRef.current || recPhraseMarksRef.current.length === 0) return;
+    recPhraseMarksRef.current = recPhraseMarksRef.current.slice(0, -1);
+    setRecordingPhraseMarks([...recPhraseMarksRef.current]);
+    showSyncToast('Última marcação de frase desfeita.');
+  }, [showSyncToast]);
+
+  const handleRecordPhraseTap = useCallback(
+    (targetLineIndex: number) => {
+      if (!isRecordingScrollRef.current || recPausedRef.current) return;
+      const container = scrollContainerRef.current;
+      if (!container) return;
+
+      const tSec = Math.round(getCurrentRecordingSec() * 100) / 100;
+      const lastMark = recPhraseMarksRef.current[recPhraseMarksRef.current.length - 1];
+      if (lastMark && lastMark.lineIndex === targetLineIndex && tSec - lastMark.time < 0.25) {
+        return;
+      }
+
+      const { maxScroll, ratio } = getContainerScrollInfo();
+      appendScrollKeyframe(recKeyframesRef.current, tSec, ratio, true);
+
+      const anchorIndex =
+        !isLyricsOnlyMode &&
+        targetLineIndex > 0 &&
+        displayLines[targetLineIndex - 1] &&
+        isChordLine(displayLines[targetLineIndex - 1])
+          ? targetLineIndex - 1
+          : targetLineIndex;
+
+      const anchorEl = lineRefs.current.get(anchorIndex) || lineRefs.current.get(targetLineIndex);
+      let desiredTop = container.scrollTop;
+      if (anchorEl && maxScroll > 0) {
+        const containerRect = container.getBoundingClientRect();
+        const anchorRect = anchorEl.getBoundingClientRect();
+        desiredTop = Math.max(
+          0,
+          Math.min(maxScroll, container.scrollTop + (anchorRect.top - containerRect.top) - 20)
+        );
+      }
+
+      const direction: 'down' | 'up' = desiredTop < container.scrollTop - 16 ? 'up' : 'down';
+      const nextMark: ScrollSyncPhraseMark = {
+        lineIndex: targetLineIndex,
+        time: tSec,
+        direction
+      };
+      recPhraseMarksRef.current = [...recPhraseMarksRef.current, nextMark];
+      setRecordingPhraseMarks(recPhraseMarksRef.current);
+
+      if (Math.abs(desiredTop - container.scrollTop) >= 16) {
+        container.scrollTo({ top: desiredTop, behavior: 'smooth' });
+        showSyncToast(`Frase #${recPhraseMarksRef.current.length} marcada — rolando cifra!`);
+      } else {
+        showSyncToast(`Frase #${recPhraseMarksRef.current.length} marcada em ${formatScrollSyncTime(tSec)}!`);
+      }
+    },
+    [displayLines, getContainerScrollInfo, getCurrentRecordingSec, isLyricsOnlyMode, showSyncToast]
+  );
+
   const saveScrollRecording = useCallback(async () => {
     if (!isRecordingScrollRef.current || isSavingScrollSync) return;
     setIsSavingScrollSync(true);
@@ -1626,13 +1695,15 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       const totalSec = Math.max(0.5, getCurrentRecordingSec());
       const { maxScroll, ratio } = getContainerScrollInfo();
       const keyframes = finalizeScrollKeyframes(recKeyframesRef.current, totalSec, ratio);
+      const phraseMarks = [...recPhraseMarksRef.current];
 
       const payload: ScrollSyncData = {
         duration: Math.round(totalSec * 100) / 100,
         refMaxScroll: Math.round(maxScroll),
         fontSize,
         updatedAt: Date.now(),
-        keyframes
+        keyframes,
+        ...(phraseMarks.length > 0 ? { phraseMarks } : {})
       };
 
       writeLocalScrollSync(song.id, payload);
@@ -1686,65 +1757,113 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     }
   }, []);
 
+  const findNearestLineIndexForRatio = useCallback((targetRatio: number): number | null => {
+    const container = scrollContainerRef.current;
+    if (!container) return null;
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (maxScroll <= 0) return null;
+    const targetScrollTop = targetRatio * maxScroll + 28;
+    const containerRect = container.getBoundingClientRect();
+    let bestIdx: number | null = null;
+    let bestDist = Infinity;
+    lineRefs.current.forEach((el, idx) => {
+      const lineTop = container.scrollTop + (el.getBoundingClientRect().top - containerRect.top);
+      const dist = Math.abs(lineTop - targetScrollTop);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }, []);
+
   const runPlaybackLoop = useCallback(
     (syncData: ScrollSyncData, cues: ScrollMovementCue[]) => {
       if (playRafRef.current !== null) {
         cancelAnimationFrame(playRafRef.current);
       }
 
+      const phraseMarks = syncData.phraseMarks ?? [];
+
       const tick = (now: number) => {
         if (!isPlayingScrollRef.current) return;
-        const elapsed =
+        let elapsed =
           playOffsetSecRef.current + (now - playStartPerfRef.current) / 1000;
 
-        if (elapsed >= syncData.duration) {
-          const endRatio = interpolateScrollRatio(syncData.keyframes, syncData.duration);
-          applyScrollRatio(endRatio);
-          playOffsetSecRef.current = syncData.duration;
-          isPlayingScrollRef.current = false;
-          setIsPlayingScroll(false);
+        // Repetição contínua (loop) quando a leitura gravada chega ao final
+        if (syncData.duration > 0 && elapsed >= syncData.duration) {
+          elapsed = elapsed % syncData.duration;
+          playOffsetSecRef.current = elapsed;
+          playStartPerfRef.current = now;
           lastCueAlertKeyRef.current = '';
-          setPlaybackCueAlert(null);
-          playRafRef.current = null;
-          showSyncToast('Leitura sincronizada concluída!');
-          return;
         }
 
         const ratio = interpolateScrollRatio(syncData.keyframes, elapsed);
         applyScrollRatio(ratio);
 
-        // Detectar movimentação atual ou aviso prévio (2.5s antes da página rolar)
+        // Destacar frase marcada pela cor (2.5s antes como aviso e durante a rolagem)
         let matchedAlert: {
           cueId: number;
+          lineIndex: number | null;
           phase: 'warning' | 'moving';
           direction: 'down' | 'up';
           secondsLeft: number;
         } | null = null;
 
-        for (let i = 0; i < cues.length; i++) {
-          const cue = cues[i];
-          if (elapsed >= cue.startTime && elapsed <= cue.endTime) {
-            matchedAlert = {
-              cueId: cue.id,
-              phase: 'moving',
-              direction: cue.direction,
-              secondsLeft: 0
-            };
-            break;
+        if (phraseMarks.length > 0) {
+          for (let i = 0; i < phraseMarks.length; i++) {
+            const mark = phraseMarks[i];
+            if (elapsed >= mark.time && elapsed <= mark.time + 1.8) {
+              matchedAlert = {
+                cueId: i + 1,
+                lineIndex: mark.lineIndex,
+                phase: 'moving',
+                direction: mark.direction ?? 'down',
+                secondsLeft: 0
+              };
+              break;
+            }
+            if (elapsed >= mark.time - 2.5 && elapsed < mark.time) {
+              matchedAlert = {
+                cueId: i + 1,
+                lineIndex: mark.lineIndex,
+                phase: 'warning',
+                direction: mark.direction ?? 'down',
+                secondsLeft: Math.max(1, Math.ceil(mark.time - elapsed))
+              };
+              break;
+            }
           }
-          if (elapsed >= cue.startTime - 2.5 && elapsed < cue.startTime) {
-            matchedAlert = {
-              cueId: cue.id,
-              phase: 'warning',
-              direction: cue.direction,
-              secondsLeft: Math.max(1, Math.ceil(cue.startTime - elapsed))
-            };
-            break;
+        }
+
+        if (!matchedAlert) {
+          for (let i = 0; i < cues.length; i++) {
+            const cue = cues[i];
+            if (elapsed >= cue.startTime && elapsed <= cue.endTime) {
+              matchedAlert = {
+                cueId: cue.id,
+                lineIndex: findNearestLineIndexForRatio(cue.fromRatio),
+                phase: 'moving',
+                direction: cue.direction,
+                secondsLeft: 0
+              };
+              break;
+            }
+            if (elapsed >= cue.startTime - 2.5 && elapsed < cue.startTime) {
+              matchedAlert = {
+                cueId: cue.id,
+                lineIndex: findNearestLineIndexForRatio(cue.fromRatio),
+                phase: 'warning',
+                direction: cue.direction,
+                secondsLeft: Math.max(1, Math.ceil(cue.startTime - elapsed))
+              };
+              break;
+            }
           }
         }
 
         const alertKey = matchedAlert
-          ? `${matchedAlert.cueId}:${matchedAlert.phase}:${matchedAlert.secondsLeft}`
+          ? `${matchedAlert.cueId}:${matchedAlert.lineIndex ?? 'n'}:${matchedAlert.phase}:${matchedAlert.secondsLeft}`
           : '';
         if (alertKey !== lastCueAlertKeyRef.current) {
           lastCueAlertKeyRef.current = alertKey;
@@ -1756,7 +1875,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
       playRafRef.current = requestAnimationFrame(tick);
     },
-    [applyScrollRatio, showSyncToast]
+    [applyScrollRatio, findNearestLineIndexForRatio]
   );
 
   const startOrResumePlayback = useCallback(
@@ -2101,14 +2220,26 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 <p className="text-[11px] font-medium text-gray-600 truncate">
                 {recordingNoOverflowHint
                     ? 'Aumente a fonte (A+) se a cifra couber inteira na tela sem rolar.'
-                    : recordingCues.length === 0 && recordingMovesCount === 0
-                    ? 'Cante e toque rolando a cifra. Cada movimentação ganha uma marcação!'
-                    : `${recordingCues.length} ${recordingCues.length === 1 ? 'marcação' : 'marcações'} de página registradas — role para cima ou baixo.`}
+                    : recordingPhraseMarks.length === 0 && recordingCues.length === 0 && recordingMovesCount === 0
+                    ? 'Cante e toque na frase que deseja marcar para subir a rolagem (ou role com o dedo).'
+                    : `${recordingPhraseMarks.length || recordingCues.length} ${(recordingPhraseMarks.length || recordingCues.length) === 1 ? 'frase marcada' : 'frases marcadas'} em destaque — continue cantando!`}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              {recordingPhraseMarks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleUndoLastPhraseMark}
+                  className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
+                  title="Desfazer última frase marcada"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Desfazer</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={scrollToTopDuringRecording}
@@ -2299,54 +2430,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           className="flex-1 overflow-auto bg-gray-50/30 transition-all duration-500 relative"
         >
           <div className="mx-auto max-w-5xl px-6 sm:px-10 py-6 md:py-8 columns-1 transition-all duration-300 pb-44 relative">
-          {/* Pontos de marcação no início da frase na parte de cima onde a cifra foi rolada */}
-          {(() => {
-            const cuesToRender = isRecordingScroll ? recordingCues : savedMovementCues;
-            if (cuesToRender.length === 0 || scrollMetrics.maxScroll <= 0) return null;
-            const seenBuckets = new Map<number, number>();
-            return cuesToRender.map((cue) => {
-              const targetRatio = isRecordingScroll ? cue.toRatio : cue.fromRatio;
-              const baseTop = Math.round(targetRatio * scrollMetrics.maxScroll + 26);
-              const bucket = Math.round(baseTop / 22);
-              const stackCount = seenBuckets.get(bucket) || 0;
-              seenBuckets.set(bucket, stackCount + 1);
-              const topPx = baseTop + stackCount * 16;
-
-              const isAlertForCue = playbackCueAlert?.cueId === cue.id;
-              const isWarning = isAlertForCue && playbackCueAlert?.phase === 'warning';
-              const isMoving = isAlertForCue && playbackCueAlert?.phase === 'moving';
-
-              return (
-                <div
-                  key={`cue-marker-${cue.id}`}
-                  style={{ top: `${topPx}px` }}
-                  title={`Marcação ${cue.id} (${cue.direction === 'up' ? 'Subir' : 'Rolar'}) · ${formatScrollSyncTime(cue.startTime)}`}
-                  className="absolute left-2 sm:left-4 z-10 pointer-events-none select-none flex items-center"
-                >
-                  <span className="relative flex items-center justify-center w-4 h-4">
-                    {(isWarning || isMoving) && (
-                      <span
-                        className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${
-                          isWarning ? 'bg-amber-400' : 'bg-emerald-400'
-                        }`}
-                      />
-                    )}
-                    <span
-                      className={`relative inline-flex rounded-full transition-all ${
-                        isWarning
-                          ? 'w-3.5 h-3.5 bg-amber-500 ring-2 ring-amber-200 shadow-md'
-                          : isMoving
-                          ? 'w-3.5 h-3.5 bg-emerald-500 ring-2 ring-emerald-200 shadow-md'
-                          : isRecordingScroll
-                          ? 'w-3 h-3 bg-orange-600 ring-2 ring-orange-200 shadow-xs'
-                          : 'w-2.5 h-2.5 bg-orange-500/85 ring-2 ring-orange-200/90'
-                      }`}
-                    />
-                  </span>
-                </div>
-              );
-            });
-          })()}
           <div className={isLyricsOnlyMode ? 'pb-2' : 'overflow-x-auto pb-2'}>
             <div
               style={{
@@ -2369,119 +2452,199 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                     }`
               }`}
             >
-              {displayLines.map((line, i) => {
-                if (isLyricsOnlyMode && lyricsOnlyHiddenIndices.has(i)) {
-                  return null;
-                }
+              {(() => {
+                const activeMarks = isRecordingScroll
+                  ? recordingPhraseMarks
+                  : (activeScrollSync?.phraseMarks ?? []);
+                const markInfoByLine = new Map<number, { order: number; time: number }>();
+                activeMarks.forEach((mark, idx) => {
+                  markInfoByLine.set(mark.lineIndex, { order: idx + 1, time: mark.time });
+                });
 
-                const plainLine = line.replace(/<[^>]*>/g, '').trim();
-                const isBlank = plainLine.length === 0;
-                const prevPlain = i > 0 ? displayLines[i - 1].replace(/<[^>]*>/g, '').trim() : '';
-                const nextPlain = i + 1 < displayLines.length ? displayLines[i + 1].replace(/<[^>]*>/g, '').trim() : '';
-                const prevWasBlank = i > 0 && prevPlain.length === 0;
+                const canTapPhrase = isRecordingScroll && !isRecordingPaused;
 
-                const isChords = !isBlank && isChordLine(line);
-                const prevIsChord = i > 0 && prevPlain.length > 0 && isChordLine(displayLines[i - 1]);
-                const nextIsLyric = i + 1 < displayLines.length && nextPlain.length > 0 && !isChordLine(displayLines[i + 1]);
-                const isSectionHeader = !isBlank && !isChords && (/^\[[^\]]+\]$/.test(plainLine) || /^Tom:\s*[A-G]/i.test(plainLine));
-
-                let lineStyleClass = '';
-                if (isLyricsOnlyMode) {
-                  if (isBlank) {
-                    lineStyleClass = 'h-4 min-h-0';
-                  } else if (isSectionHeader) {
-                    lineStyleClass = `${i === 0 ? 'mt-0' : 'mt-4'} mb-1.5 text-orange-700 font-extrabold uppercase tracking-wider text-[0.78em] leading-[1.3]`;
-                  } else {
-                    lineStyleClass = 'text-gray-950 font-semibold mb-1.5 leading-[1.48]';
+                const getLineHighlightClass = (lineIdx: number) => {
+                  const isAlertLine = isPlayingScroll && playbackCueAlert?.lineIndex === lineIdx;
+                  if (isAlertLine && playbackCueAlert?.phase === 'warning') {
+                    return 'bg-amber-300/90 border-l-4 border-amber-600 rounded-md px-2 shadow-sm animate-pulse';
                   }
-                } else if (isBlank) {
-                  lineStyleClass = prevWasBlank ? 'h-1.5 min-h-0' : 'h-3 min-h-0';
-                } else if (isChords) {
-                  const topGap = prevWasBlank || i === 0 ? 'mt-0.5' : 'mt-2.5';
-                  const bottomGap = nextIsLyric ? 'mb-0 pb-0 leading-[1.06]' : 'mb-1 leading-[1.15]';
-                  lineStyleClass = `text-chord-orange !text-chord-orange font-bold ${topGap} ${bottomGap}`;
-                } else if (isSectionHeader) {
-                  lineStyleClass = `${i === 0 ? 'mt-0' : 'mt-3'} mb-1 text-orange-700 font-extrabold leading-[1.18]`;
-                } else {
-                  const topGap = prevIsChord ? 'mt-0 pt-0' : 'mt-0.5';
-                  lineStyleClass = `text-gray-950 font-bold ${topGap} mb-1 leading-[1.16]`;
-                }
+                  if (isAlertLine && playbackCueAlert?.phase === 'moving') {
+                    return 'bg-emerald-200/90 border-l-4 border-emerald-600 rounded-md px-2 shadow-sm';
+                  }
+                  if (markInfoByLine.has(lineIdx)) {
+                    return 'bg-amber-100/85 border-l-4 border-orange-500 rounded-md px-2';
+                  }
+                  return '';
+                };
 
-                if (isBlank) {
-                  return (
-                    <div
-                      key={i}
-                      className={lineStyleClass}
-                      aria-hidden="true"
-                    />
-                  );
-                }
+                const attachLineRef = (lineIdx: number) => (el: HTMLDivElement | null) => {
+                  if (el) lineRefs.current.set(lineIdx, el);
+                  else lineRefs.current.delete(lineIdx);
+                };
 
-                if (isHtml) {
-                  const htmlToRender = isLyricsOnlyMode
-                    ? line
-                        .replace(/<span[^>]*class(?:Name)?=["'][^"']*(?:text-chord-orange|text-orange-600)[^"']*["'][^>]*>[\s\S]*?<\/span>/gi, '')
-                        .replace(/\s{2,}/g, ' ')
-                        .trim()
-                    : transposeHtml(line || '&nbsp;', transpose);
-                  return (
-                    <div
-                      key={i}
-                      className={`relative flex items-center justify-between gap-3 ${
-                        isLyricsOnlyMode ? 'whitespace-normal' : 'whitespace-pre'
-                      } ${lineStyleClass}`}
-                    >
-                      <span
-                        className={isLyricsOnlyMode ? 'whitespace-normal break-words flex-1 min-w-0' : 'whitespace-pre shrink-0'}
-                        dangerouslySetInnerHTML={{ __html: htmlToRender || '&nbsp;' }}
+                const handleLinePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+                  if (!canTapPhrase) return;
+                  lineTapStartRef.current = { x: e.clientX, y: e.clientY };
+                };
+
+                const handleLineTap = (e: React.MouseEvent<HTMLDivElement>, resolvedIdx: number) => {
+                  if (!canTapPhrase) return;
+                  const start = lineTapStartRef.current;
+                  lineTapStartRef.current = null;
+                  if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+                    return;
+                  }
+                  handleRecordPhraseTap(resolvedIdx);
+                };
+
+                return displayLines.map((line, i) => {
+                  if (isLyricsOnlyMode && lyricsOnlyHiddenIndices.has(i)) {
+                    return null;
+                  }
+
+                  const plainLine = line.replace(/<[^>]*>/g, '').trim();
+                  const isBlank = plainLine.length === 0;
+                  const prevPlain = i > 0 ? displayLines[i - 1].replace(/<[^>]*>/g, '').trim() : '';
+                  const nextPlain = i + 1 < displayLines.length ? displayLines[i + 1].replace(/<[^>]*>/g, '').trim() : '';
+                  const prevWasBlank = i > 0 && prevPlain.length === 0;
+
+                  const isChords = !isBlank && isChordLine(line);
+                  const prevIsChord = i > 0 && prevPlain.length > 0 && isChordLine(displayLines[i - 1]);
+                  const nextIsLyric = i + 1 < displayLines.length && nextPlain.length > 0 && !isChordLine(displayLines[i + 1]);
+                  const isSectionHeader = !isBlank && !isChords && (/^\[[^\]]+\]$/.test(plainLine) || /^Tom:\s*[A-G]/i.test(plainLine));
+
+                  let lineStyleClass = '';
+                  if (isLyricsOnlyMode) {
+                    if (isBlank) {
+                      lineStyleClass = 'h-4 min-h-0';
+                    } else if (isSectionHeader) {
+                      lineStyleClass = `${i === 0 ? 'mt-0' : 'mt-4'} mb-1.5 text-orange-700 font-extrabold uppercase tracking-wider text-[0.78em] leading-[1.3]`;
+                    } else {
+                      lineStyleClass = 'text-gray-950 font-semibold mb-1.5 leading-[1.48]';
+                    }
+                  } else if (isBlank) {
+                    lineStyleClass = prevWasBlank ? 'h-1.5 min-h-0' : 'h-3 min-h-0';
+                  } else if (isChords) {
+                    const topGap = prevWasBlank || i === 0 ? 'mt-0.5' : 'mt-2.5';
+                    const bottomGap = nextIsLyric ? 'mb-0 pb-0 leading-[1.06]' : 'mb-1 leading-[1.15]';
+                    lineStyleClass = `text-chord-orange !text-chord-orange font-bold ${topGap} ${bottomGap}`;
+                  } else if (isSectionHeader) {
+                    lineStyleClass = `${i === 0 ? 'mt-0' : 'mt-3'} mb-1 text-orange-700 font-extrabold leading-[1.18]`;
+                  } else {
+                    const topGap = prevIsChord ? 'mt-0 pt-0' : 'mt-0.5';
+                    lineStyleClass = `text-gray-950 font-bold ${topGap} mb-1 leading-[1.16]`;
+                  }
+
+                  if (isBlank) {
+                    return (
+                      <div
+                        key={i}
+                        className={lineStyleClass}
+                        aria-hidden="true"
                       />
-                    </div>
-                  );
-                }
+                    );
+                  }
 
-                if (isLyricsOnlyMode) {
-                  const cleanSingingLine = line.trim().replace(/\s{2,}/g, ' ');
+                  const tapTargetIndex = isChords && nextIsLyric ? i + 1 : i;
+                  const markInfo = markInfoByLine.get(i);
+                  const highlightClass = getLineHighlightClass(i);
+                  const interactiveClass = canTapPhrase
+                    ? 'cursor-pointer hover:bg-orange-100/70 active:bg-orange-200/75 rounded-md transition-colors'
+                    : 'transition-colors duration-300';
+
+                  if (isHtml) {
+                    const htmlToRender = isLyricsOnlyMode
+                      ? line
+                          .replace(/<span[^>]*class(?:Name)?=["'][^"']*(?:text-chord-orange|text-orange-600)[^"']*["'][^>]*>[\s\S]*?<\/span>/gi, '')
+                          .replace(/\s{2,}/g, ' ')
+                          .trim()
+                      : transposeHtml(line || '&nbsp;', transpose);
+                    return (
+                      <div
+                        key={i}
+                        ref={attachLineRef(i)}
+                        onPointerDown={handleLinePointerDown}
+                        onClick={(e) => handleLineTap(e, tapTargetIndex)}
+                        title={canTapPhrase ? 'Toque nesta frase para marcar e subir a rolagem' : undefined}
+                        className={`relative flex items-center justify-between gap-3 ${
+                          isLyricsOnlyMode ? 'whitespace-normal' : 'whitespace-pre'
+                        } ${lineStyleClass} ${interactiveClass} ${highlightClass}`}
+                      >
+                        <span
+                          className={isLyricsOnlyMode ? 'whitespace-normal break-words flex-1 min-w-0' : 'whitespace-pre shrink-0'}
+                          dangerouslySetInnerHTML={{ __html: htmlToRender || '&nbsp;' }}
+                        />
+                        {markInfo && (
+                          <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-600 text-white text-[10px] font-black leading-none select-none shadow-xs">
+                            #{markInfo.order}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  if (isLyricsOnlyMode) {
+                    const cleanSingingLine = line.trim().replace(/\s{2,}/g, ' ');
+                    return (
+                      <div
+                        key={i}
+                        ref={attachLineRef(i)}
+                        onPointerDown={handleLinePointerDown}
+                        onClick={(e) => handleLineTap(e, tapTargetIndex)}
+                        title={canTapPhrase ? 'Toque nesta frase para marcar e subir a rolagem' : undefined}
+                        className={`relative flex items-center justify-between gap-3 whitespace-normal ${lineStyleClass} ${interactiveClass} ${highlightClass}`}
+                      >
+                        <div className="whitespace-normal break-words flex-1 min-w-0">
+                          {cleanSingingLine}
+                        </div>
+                        {markInfo && (
+                          <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-600 text-white text-[10px] font-black leading-none select-none shadow-xs">
+                            #{markInfo.order}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  const parts = line.split(/(\s+)/);
+
                   return (
                     <div
                       key={i}
-                      className={`relative flex items-center justify-between gap-3 whitespace-normal ${lineStyleClass}`}
+                      ref={attachLineRef(i)}
+                      onPointerDown={handleLinePointerDown}
+                      onClick={(e) => handleLineTap(e, tapTargetIndex)}
+                      title={canTapPhrase ? 'Toque nesta frase para marcar e subir a rolagem' : undefined}
+                      className={`relative flex items-center justify-between gap-3 whitespace-pre ${lineStyleClass} ${interactiveClass} ${highlightClass}`}
                     >
-                      <div className="whitespace-normal break-words flex-1 min-w-0">
-                        {cleanSingingLine}
+                      <div className="whitespace-pre shrink-0">
+                        {parts.map((part, j) => {
+                          const trimmedPart = part.trim();
+                          const isChord = isChords && CHORD_REGEX_EXACT.test(trimmedPart);
+                          if (isChord && trimmedPart.length > 0) {
+                            let chordToDisplay = transpose !== 0 ? transposeChord(trimmedPart, transpose) : trimmedPart;
+                            chordToDisplay = formatChordNotation(chordToDisplay);
+                            return (
+                              <span
+                                key={j}
+                                className="font-mono font-bold text-chord-orange !text-chord-orange"
+                              >
+                                {part.replace(trimmedPart, chordToDisplay)}
+                              </span>
+                            );
+                          }
+                          return <span key={j}>{part}</span>;
+                        })}
                       </div>
+                      {markInfo && (
+                        <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-600 text-white text-[10px] font-black leading-none select-none shadow-xs">
+                          #{markInfo.order}
+                        </span>
+                      )}
                     </div>
                   );
-                }
-
-                const parts = line.split(/(\s+)/);
-
-                return (
-                  <div
-                    key={i}
-                    className={`relative flex items-center justify-between gap-3 whitespace-pre ${lineStyleClass}`}
-                  >
-                    <div className="whitespace-pre shrink-0">
-                      {parts.map((part, j) => {
-                        const trimmedPart = part.trim();
-                        const isChord = isChords && CHORD_REGEX_EXACT.test(trimmedPart);
-                        if (isChord && trimmedPart.length > 0) {
-                          let chordToDisplay = transpose !== 0 ? transposeChord(trimmedPart, transpose) : trimmedPart;
-                          chordToDisplay = formatChordNotation(chordToDisplay);
-                          return (
-                            <span
-                              key={j}
-                              className="font-mono font-bold text-chord-orange !text-chord-orange"
-                            >
-                              {part.replace(trimmedPart, chordToDisplay)}
-                            </span>
-                          );
-                        }
-                        return <span key={j}>{part}</span>;
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+                });
+              })()}
             </div>
           </div>
         </div>

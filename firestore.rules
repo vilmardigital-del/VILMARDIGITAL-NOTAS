@@ -23,7 +23,8 @@ service cloud.firestore {
              sync.keyframes.size() >= 1 && sync.keyframes.size() <= 3000 &&
              (!('refMaxScroll' in sync) || sync.refMaxScroll is int || sync.refMaxScroll is float) &&
              (!('fontSize' in sync) || sync.fontSize is int || sync.fontSize is float) &&
-             (!('updatedAt' in sync) || sync.updatedAt is int || sync.updatedAt is float);
+             (!('updatedAt' in sync) || sync.updatedAt is int || sync.updatedAt is float) &&
+             (!('phraseMarks' in sync) || (sync.phraseMarks is list && sync.phraseMarks.size() <= 500));
     }
 
     function isValidSong(data) {

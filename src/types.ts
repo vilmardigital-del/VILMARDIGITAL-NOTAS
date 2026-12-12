@@ -33,12 +33,19 @@ export interface ScrollSyncKeyframe {
   r: number;
 }
 
+export interface ScrollSyncPhraseMark {
+  lineIndex: number;
+  time: number;
+  direction?: 'down' | 'up';
+}
+
 export interface ScrollSyncData {
   duration: number;
   refMaxScroll?: number;
   fontSize?: number;
   updatedAt?: number;
   keyframes: ScrollSyncKeyframe[];
+  phraseMarks?: ScrollSyncPhraseMark[];
 }
 
 export interface Song {

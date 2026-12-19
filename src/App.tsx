@@ -32,6 +32,7 @@ import {
   Gift,
   DoorOpen,
   Flag,
+  Flame,
   Music, 
   Church,
   Plus, 
@@ -129,6 +130,7 @@ import { SHALOM_SONGS } from './lib/shalomSongs';
 import { ADORACAO_E_VIDA_SONGS } from './lib/adoracaoEVidaSongs';
 import { JUNINHO_VIDA_RELUZ_SONGS } from './lib/juninhoVidaReluzSongs';
 import { FREI_GILSON_SONGS } from './lib/freiGilsonSongs';
+import { ADVENTO_SONGS } from './lib/adventoSongs';
 import { extractYoutubeId, findYoutubeVideoForSong } from './lib/youtubeAutoMatcher';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
@@ -175,7 +177,8 @@ const CATEGORIES_MISSA: Category[] = [
   'Comum',
   'Ofertório',
   'Comunhão',
-  'Final'
+  'Final',
+  'Tempo do Advento'
 ];
 
 const CATEGORIES_GRUPO: Category[] = [
@@ -965,6 +968,7 @@ const getCategoryIcon = (category: Category, className: string = "w-6 h-6") => {
     case 'Ofertório': return <Gift className={className} />;
     case 'Comunhão': return <Layers className={className} />;
     case 'Final': return <Flag className={className} />;
+    case 'Tempo do Advento': return <Flame className={className} />;
     case 'Comum': return <Music className={className} />;
     case 'Grupo de Oração': return <Users className={className} />;
     case 'Espírito Santo': return <Sparkles className={className} />;
@@ -3798,6 +3802,7 @@ export default function App() {
     let adoracaoEVidaSeedStarted = false;
     let juninhoVidaReluzSeedStarted = false;
     let freiGilsonSeedStarted = false;
+    let adventoSeedStarted = false;
     let youtubeBackfillRunning = false;
     let latestLiveDocs: Song[] = [];
     const attemptedYoutubeBackfillIds = new Set<string>();
@@ -4452,6 +4457,59 @@ export default function App() {
           } catch (seedErr) {
             console.error('Erro ao adicionar cifras do Frei Gilson:', seedErr);
             freiGilsonSeedStarted = false;
+          }
+        })();
+      }
+
+      if (
+        !adventoSeedStarted &&
+        !snapshot.metadata.fromCache &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        localStorage.getItem('advento_songs_seeded_v1') !== 'done'
+      ) {
+        adventoSeedStarted = true;
+        (async () => {
+          try {
+            await Promise.all(
+              ADVENTO_SONGS.map(async (seed) => {
+                const targetNorm = normalizeSongTitle(seed.title);
+                const existing = docs.find(
+                  (s) =>
+                    s.id === seed.docId ||
+                    (normalizeSongTitle(s.title) === targetNorm && s.category === seed.category)
+                );
+
+                if (!existing) {
+                  await setDoc(
+                    doc(db, 'songs', seed.docId),
+                    {
+                      title: seed.title,
+                      artist: seed.artist,
+                      content: seed.content,
+                      category: seed.category,
+                      youtubeUrl: seed.youtubeUrl,
+                      lineHeight: 1.5,
+                      letterSpacing: 0,
+                      textAlign: 'left',
+                      ownerId: 'Vilmardigital',
+                      createdAt: serverTimestamp(),
+                      updatedAt: serverTimestamp()
+                    },
+                    { merge: true }
+                  );
+                } else if (!existing.youtubeUrl || existing.youtubeUrl.trim() === '') {
+                  await updateDoc(doc(db, 'songs', existing.id), {
+                    youtubeUrl: seed.youtubeUrl,
+                    updatedAt: serverTimestamp()
+                  });
+                }
+              })
+            );
+            localStorage.setItem('advento_songs_seeded_v1', 'done');
+          } catch (seedErr) {
+            console.error('Erro ao adicionar cifra de Tempo do Advento:', seedErr);
+            adventoSeedStarted = false;
           }
         })();
       }

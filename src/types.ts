@@ -1,4 +1,4 @@
-export type Category = 'Entrada' | 'Ato penitência' | 'Perdão' | 'Glória' | 'Salmos' | 'Aleluia' | 'Santo' | 'Cordeiro' | 'Comum' | 'Ofertório' | 'Comunhão' | 'Final' | 'Grupo de Oração' | 'Espírito Santo' | 'Louvor' | 'Mariana' | 'Entrega' | 'Adoração' | 'Amor de Deus' | 'Salvação' | 'Fé' | 'Senhorio de Jesus' | 'Cura interior' | 'Perseverança' | 'Promessa do Pai';
+export type Category = 'Entrada' | 'Ato penitência' | 'Perdão' | 'Glória' | 'Salmos' | 'Aleluia' | 'Santo' | 'Cordeiro' | 'Comum' | 'Ofertório' | 'Comunhão' | 'Final' | 'Tempo do Advento' | 'Grupo de Oração' | 'Espírito Santo' | 'Louvor' | 'Mariana' | 'Entrega' | 'Adoração' | 'Amor de Deus' | 'Salvação' | 'Fé' | 'Senhorio de Jesus' | 'Cura interior' | 'Perseverança' | 'Promessa do Pai';
 
 export const CATEGORIES: Category[] = [
   'Entrada',
@@ -12,6 +12,7 @@ export const CATEGORIES: Category[] = [
   'Ofertório',
   'Comunhão',
   'Final',
+  'Tempo do Advento',
   'Grupo de Oração',
   'Espírito Santo',
   'Louvor',

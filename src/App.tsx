@@ -4466,7 +4466,7 @@ export default function App() {
         !snapshot.metadata.fromCache &&
         typeof navigator !== 'undefined' &&
         navigator.onLine &&
-        localStorage.getItem('advento_songs_seeded_v1') !== 'done'
+        localStorage.getItem('advento_songs_seeded_v2') !== 'done'
       ) {
         adventoSeedStarted = true;
         (async () => {
@@ -4506,7 +4506,7 @@ export default function App() {
                 }
               })
             );
-            localStorage.setItem('advento_songs_seeded_v1', 'done');
+            localStorage.setItem('advento_songs_seeded_v2', 'done');
           } catch (seedErr) {
             console.error('Erro ao adicionar cifra de Tempo do Advento:', seedErr);
             adventoSeedStarted = false;

@@ -92,5 +92,61 @@ D             A/C#
   Ó Senhor, eu cantarei
 G              A              D
   Eternamente o vosso amor!`
+  },
+  {
+    docId: 'seed_mariana_a_escolhida_uma_entre_todas',
+    title: 'A Escolhida (Uma Entre Todas)',
+    artist: 'Canto Mariano',
+    category: 'Mariana',
+    youtubeUrl: 'https://www.youtube.com/watch?v=pjW_oEGG7DU',
+    content: `Tom: E
+
+[1ª Estrofe]
+E                     B
+Uma entre todas foi a escolhida
+C#m                     G#m
+Foste tu Maria, a serva preferida
+A          E
+Mãe do meu Senhor
+F#         B         B7
+Mãe do meu Salvador
+
+[Refrão]
+E               A       E
+Maria, cheia de graça e consolo
+C#m                F#
+Venha caminhar com teu povo
+A         B      E    B7
+Nossa mãe sempre será
+E               A       E
+Maria, cheia de graça e consolo
+C#m                F#
+Venha caminhar com teu povo
+A         B      E
+Nossa mãe sempre será
+
+[2ª Estrofe]
+E                      B
+Roga pelos pecadores desta terra
+C#m                        G#m
+Roga pelo povo que em seu Deus espera
+A          E
+Mãe do meu Senhor
+F#         B         B7
+Mãe do meu Salvador
+
+[Refrão Final]
+E               A       E
+Maria, cheia de graça e consolo
+C#m                F#
+Venha caminhar com teu povo
+A         B      E    B7
+Nossa mãe sempre será
+E               A       E
+Maria, cheia de graça e consolo
+C#m                F#
+Venha caminhar com teu povo
+A         B      E
+Nossa mãe sempre será`
   }
 ];

@@ -49,7 +49,7 @@ export interface ScrollSyncData {
   phraseMarks?: ScrollSyncPhraseMark[];
 }
 
-export type HighlightColorKey = 'yellow' | 'green' | 'blue' | 'pink' | 'purple' | 'orange';
+export type HighlightColorKey = 'black' | 'blue';
 
 export type SongHighlightsMap = Record<string, HighlightColorKey>;
 

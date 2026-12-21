@@ -4,45 +4,24 @@ export interface HighlightColorOption {
   key: HighlightColorKey;
   label: string;
   swatchClass: string;
+  sampleTextClass: string;
   lineClass: string;
 }
 
 export const HIGHLIGHT_COLORS: HighlightColorOption[] = [
   {
-    key: 'yellow',
-    label: 'Amarelo',
-    swatchClass: 'bg-yellow-300 border-yellow-500',
-    lineClass: 'bg-yellow-200/80 border-l-4 border-yellow-500 rounded-md px-2'
-  },
-  {
-    key: 'green',
-    label: 'Verde',
-    swatchClass: 'bg-emerald-300 border-emerald-500',
-    lineClass: 'bg-emerald-200/75 border-l-4 border-emerald-500 rounded-md px-2'
+    key: 'black',
+    label: 'Preto Negrito',
+    swatchClass: 'bg-black border-black',
+    sampleTextClass: 'text-black font-black',
+    lineClass: '!text-black !font-black'
   },
   {
     key: 'blue',
-    label: 'Azul',
-    swatchClass: 'bg-sky-300 border-sky-500',
-    lineClass: 'bg-sky-200/75 border-l-4 border-sky-500 rounded-md px-2'
-  },
-  {
-    key: 'pink',
-    label: 'Rosa',
-    swatchClass: 'bg-pink-300 border-pink-500',
-    lineClass: 'bg-pink-200/75 border-l-4 border-pink-500 rounded-md px-2'
-  },
-  {
-    key: 'purple',
-    label: 'Roxo',
-    swatchClass: 'bg-purple-300 border-purple-500',
-    lineClass: 'bg-purple-200/75 border-l-4 border-purple-500 rounded-md px-2'
-  },
-  {
-    key: 'orange',
-    label: 'Laranja',
-    swatchClass: 'bg-orange-300 border-orange-500',
-    lineClass: 'bg-orange-200/75 border-l-4 border-orange-500 rounded-md px-2'
+    label: 'Azul Negrito',
+    swatchClass: 'bg-blue-700 border-blue-800',
+    sampleTextClass: 'text-blue-700 font-black',
+    lineClass: '!text-blue-700 !font-black'
   }
 ];
 
@@ -52,7 +31,7 @@ export const HIGHLIGHT_COLOR_MAP: Record<HighlightColorKey, HighlightColorOption
     return acc;
   }, {} as Record<HighlightColorKey, HighlightColorOption>);
 
-const LOCAL_HIGHLIGHTS_PREFIX = 'song_line_highlights_v1_';
+const LOCAL_HIGHLIGHTS_PREFIX = 'song_line_highlights_v2_';
 
 export const readLocalSongHighlights = (songId: string): SongHighlightsMap | null => {
   try {

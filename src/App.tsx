@@ -1433,7 +1433,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
   const [isHighlightMode, setIsHighlightMode] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
-  const [selectedHighlightColor, setSelectedHighlightColor] = useState<HighlightColorKey>('yellow');
+  const [selectedHighlightColor, setSelectedHighlightColor] = useState<HighlightColorKey>('blue');
   const [isHighlightEraser, setIsHighlightEraser] = useState(false);
   const [lineHighlights, setLineHighlights] = useState<SongHighlightsMap>(() => resolvedInitialHighlights());
   const [isSavingHighlights, setIsSavingHighlights] = useState(false);
@@ -2416,7 +2416,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
               )}
             </button>
 
-            {/* Botão Destacar Cor (Refrão / Trechos) */}
+            {/* Botão Cor da Letra (Preto Negrito / Azul Negrito) */}
             {!isRecordingScroll && (
               <button
                 type="button"
@@ -2426,12 +2426,12 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 }}
                 className={`h-8 px-3 flex items-center gap-1.5 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
                   isHighlightMode
-                    ? 'bg-amber-500 hover:bg-amber-400 text-white border-amber-500'
-                    : 'bg-white hover:bg-yellow-50 text-gray-700 border-orange-200'
+                    ? 'bg-blue-700 hover:bg-blue-600 text-white border-blue-700'
+                    : 'bg-white hover:bg-blue-50 text-gray-700 border-orange-200'
                 }`}
-                title="Destacar refrão ou trecho da cifra com cor"
+                title="Pintar a letra em Preto Negrito ou Azul Negrito"
               >
-                <Highlighter className="w-3.5 h-3.5" />
+                <Type className="w-3.5 h-3.5" />
                 <span>Cor</span>
                 {!isHighlightMode && (
                   <span
@@ -2485,20 +2485,20 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         )}
       </AnimatePresence>
 
-      {/* Barra de Cores para Destacar Refrão ou Trechos */}
+      {/* Barra de Cor da Letra (Preto Negrito / Azul Negrito) */}
       <AnimatePresence>
         {isHighlightMode && !isAppFullScreen && (
           <motion.div
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            className="bg-amber-50/95 border-b border-amber-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 z-20 shadow-xs"
+            className="bg-slate-50/95 border-b border-slate-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 z-20 shadow-xs"
           >
             <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <div className="flex items-center gap-1.5 text-amber-900">
-                <Highlighter className="w-4 h-4 text-amber-600 shrink-0" />
+              <div className="flex items-center gap-1.5 text-slate-900">
+                <Type className="w-4 h-4 text-blue-700 shrink-0" />
                 <span className="text-xs font-black uppercase tracking-wide whitespace-nowrap">
-                  Destacar
+                  Cor da Letra
                 </span>
               </div>
 
@@ -2513,16 +2513,21 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                         setIsHighlightEraser(false);
                         setSelectedHighlightColor(colorOpt.key);
                       }}
-                      title={`Cor: ${colorOpt.label}`}
-                      aria-label={`Selecionar cor ${colorOpt.label}`}
-                      className={`w-7 h-7 rounded-full border-2 transition-all cursor-pointer active:scale-90 ${
-                        colorOpt.swatchClass
+                      title={`Pintar letra em ${colorOpt.label}`}
+                      aria-label={`Selecionar ${colorOpt.label}`}
+                      className={`h-7 px-2.5 flex items-center gap-1.5 rounded-lg border-2 bg-white text-xs transition-all cursor-pointer active:scale-95 ${
+                        colorOpt.sampleTextClass
                       } ${
                         isActive
-                          ? 'ring-2 ring-offset-1 ring-gray-900 scale-110 shadow-sm'
-                          : 'opacity-80 hover:opacity-100'
+                          ? colorOpt.key === 'blue'
+                            ? 'border-blue-700 ring-2 ring-blue-200 shadow-xs'
+                            : 'border-black ring-2 ring-gray-300 shadow-xs'
+                          : 'border-gray-200 opacity-80 hover:opacity-100'
                       }`}
-                    />
+                    >
+                      <span className="text-sm leading-none font-black">A</span>
+                      <span>{colorOpt.label}</span>
+                    </button>
                   );
                 })}
               </div>
@@ -2535,16 +2540,16 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                     ? 'bg-gray-900 text-white border-gray-900'
                     : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300'
                 }`}
-                title="Apagar destaque ao tocar em um trecho"
+                title="Voltar a letra para o estilo normal ao tocar"
               >
                 <Eraser className="w-3.5 h-3.5" />
-                <span>Apagar</span>
+                <span>Normal</span>
               </button>
 
-              <span className="hidden lg:inline text-[11px] font-medium text-amber-800/90">
+              <span className="hidden lg:inline text-[11px] font-medium text-slate-600">
                 {isHighlightEraser
-                  ? 'Toque na linha ou título da seção para remover a cor.'
-                  : 'Toque no título (ex: [Refrão]) para pintar tudo ou em qualquer frase.'}
+                  ? 'Toque na frase ou título da seção para voltar ao estilo normal.'
+                  : 'Toque no refrão ou em qualquer frase para mudar a cor da letra.'}
               </span>
             </div>
 
@@ -2553,8 +2558,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 <button
                   type="button"
                   onClick={handleHighlightAllChorus}
-                  className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
-                  title="Destacar todo o refrão com a cor escolhida"
+                  className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
+                  title="Aplicar esta cor de letra em todo o refrão"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Refrão</span>
@@ -2860,7 +2865,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 const canTapPhrase = isRecordingScroll && !isRecordingPaused;
                 const canTapLine = canTapPhrase || isHighlightMode;
 
-                const getLineHighlightClass = (lineIdx: number) => {
+                const getLineHighlightClass = (lineIdx: number, isChordRow: boolean) => {
                   const isAlertLine = isPlayingScroll && playbackCueAlert?.lineIndex === lineIdx;
                   if (isAlertLine && playbackCueAlert?.phase === 'warning') {
                     return 'bg-amber-300/90 border-l-4 border-amber-600 rounded-md px-2 shadow-sm animate-pulse';
@@ -2872,7 +2877,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                     return 'bg-amber-100/85 border-l-4 border-orange-500 rounded-md px-2';
                   }
                   const customColorKey = lineHighlights[String(lineIdx)];
-                  if (customColorKey && HIGHLIGHT_COLOR_MAP[customColorKey]) {
+                  if (!isChordRow && customColorKey && HIGHLIGHT_COLOR_MAP[customColorKey]) {
                     return HIGHLIGHT_COLOR_MAP[customColorKey].lineClass;
                   }
                   if (markInfoByLine.has(lineIdx)) {
@@ -2963,18 +2968,18 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
                   const tapTargetIndex = isChords && nextIsLyric ? i + 1 : i;
                   const markInfo = markInfoByLine.get(i);
-                  const highlightClass = getLineHighlightClass(i);
+                  const highlightClass = getLineHighlightClass(i, isChords);
                   const interactiveClass = isHighlightMode
-                    ? 'cursor-pointer hover:ring-1 hover:ring-amber-400/80 rounded-md transition-colors'
+                    ? 'cursor-pointer hover:ring-1 hover:ring-blue-400/70 rounded-md transition-colors'
                     : canTapPhrase
                     ? 'cursor-pointer hover:bg-orange-100/70 active:bg-orange-200/75 rounded-md transition-colors'
                     : 'transition-colors duration-300';
                   const tapTitle = isHighlightMode
                     ? isHighlightEraser
-                      ? 'Toque para remover o destaque de cor'
+                      ? 'Toque para voltar a letra ao normal'
                       : isSectionHeader
-                      ? 'Toque para destacar toda esta seção'
-                      : 'Toque para destacar este trecho com a cor escolhida'
+                      ? 'Toque para pintar toda esta seção'
+                      : 'Toque para pintar a letra com a cor escolhida'
                     : canTapPhrase
                     ? 'Toque nesta frase para marcar e subir a rolagem'
                     : undefined;

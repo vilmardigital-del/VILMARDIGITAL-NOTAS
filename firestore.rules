@@ -36,7 +36,9 @@ service cloud.firestore {
              (!('timings' in data) || data.timings is list) &&
              (!('timingsByOwner' in data) || data.timingsByOwner is map) &&
              (!('scrollSync' in data) || data.scrollSync == null || isValidScrollSync(data.scrollSync)) &&
-             (!('scrollSyncByOwner' in data) || data.scrollSyncByOwner == null || data.scrollSyncByOwner is map);
+             (!('scrollSyncByOwner' in data) || data.scrollSyncByOwner == null || data.scrollSyncByOwner is map) &&
+             (!('lineHighlights' in data) || data.lineHighlights == null || (data.lineHighlights is map && data.lineHighlights.size() <= 500)) &&
+             (!('lineHighlightsByOwner' in data) || data.lineHighlightsByOwner == null || data.lineHighlightsByOwner is map);
     }
 
     function isValidPlaylist(data) {

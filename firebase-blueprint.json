@@ -50,6 +50,14 @@
           "type": "object",
           "description": "Mapa de gravações de rolagem por identificador de administrador/grupo."
         },
+        "lineHighlights": {
+          "type": "object",
+          "description": "Mapa de cores de destaque por índice de linha (ex: {\"12\": \"yellow\"})."
+        },
+        "lineHighlightsByOwner": {
+          "type": "object",
+          "description": "Mapa de destaques coloridos por identificador de administrador/grupo."
+        },
         "ownerId": {
           "type": "string",
           "description": "The user ID of the owner."

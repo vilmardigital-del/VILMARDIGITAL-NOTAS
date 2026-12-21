@@ -49,6 +49,10 @@ export interface ScrollSyncData {
   phraseMarks?: ScrollSyncPhraseMark[];
 }
 
+export type HighlightColorKey = 'yellow' | 'green' | 'blue' | 'pink' | 'purple' | 'orange';
+
+export type SongHighlightsMap = Record<string, HighlightColorKey>;
+
 export interface Song {
   id: string;
   title: string;
@@ -66,6 +70,8 @@ export interface Song {
   timingsByOwner?: Record<string, Array<{ id: number; startTime: number; endTime: number }>>;
   scrollSync?: ScrollSyncData | null;
   scrollSyncByOwner?: Record<string, ScrollSyncData | null>;
+  lineHighlights?: SongHighlightsMap | null;
+  lineHighlightsByOwner?: Record<string, SongHighlightsMap | null>;
 }
 
 export interface Playlist {

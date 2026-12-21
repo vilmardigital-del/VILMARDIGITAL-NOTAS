@@ -98,11 +98,14 @@ import {
   PlayCircle,
   Video,
   BookOpen,
-  Loader2
+  Loader2,
+  Highlighter,
+  Eraser,
+  Settings
 } from 'lucide-react';
 import { motion, AnimatePresence, useDragControls } from 'motion/react';
 import { db, auth, storage } from './lib/firebase';
-import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark } from './types';
+import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
 import {
   appendScrollKeyframe,
   extractScrollMovementCues,
@@ -114,6 +117,15 @@ import {
   ScrollMovementCue,
   writeLocalScrollSync
 } from './lib/scrollSyncUtils';
+import {
+  findAllChorusLineIndices,
+  findSectionLineIndices,
+  HIGHLIGHT_COLOR_MAP,
+  HIGHLIGHT_COLORS,
+  readLocalSongHighlights,
+  sanitizeHighlightsMap,
+  writeLocalSongHighlights
+} from './lib/highlightUtils';
 import { getSantoDoDia, getReflexaoEspiritual } from './santos_db';
 import heic2any from 'heic2any';
 import ourLadyImg from './assets/images/our_lady_icon_1784928887101.jpg';
@@ -1118,7 +1130,7 @@ const prepareDisplayLines = (content: string, isHtml: boolean): string[] => {
   return normalized.split('\n');
 };
 
-const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, isPlaylistMode = false, hideChords = false, onToggleHideChords, scrollSyncOwnerKey = 'master', canSaveToCloud = false, onSaveScrollSync }: { 
+const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, onTransposeChange, isPlaylistMode = false, hideChords = false, onToggleHideChords, scrollSyncOwnerKey = 'master', canSaveToCloud = false, onSaveScrollSync, onSaveLineHighlights }: { 
   song: Song, 
   onClose: () => void,
   onPrev?: () => void,
@@ -1130,7 +1142,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   onToggleHideChords?: () => void,
   scrollSyncOwnerKey?: string,
   canSaveToCloud?: boolean,
-  onSaveScrollSync?: (songId: string, data: ScrollSyncData | null) => Promise<void>
+  onSaveScrollSync?: (songId: string, data: ScrollSyncData | null) => Promise<void>,
+  onSaveLineHighlights?: (songId: string, highlights: SongHighlightsMap | null) => Promise<void>
 }) => {
   const isOnline = useOnlineStatus();
   const [showPlayer, setShowPlayer] = useState(false);
@@ -1399,6 +1412,207 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     maxScroll: 0,
     clientHeight: 0
   });
+
+  // =========================================================================
+  // Destaque Colorido de Refrão / Trechos da Cifra
+  // =========================================================================
+  const resolvedInitialHighlights = useCallback((): SongHighlightsMap => {
+    const cloudMap =
+      (scrollSyncOwnerKey && song.lineHighlightsByOwner?.[scrollSyncOwnerKey]) ||
+      song.lineHighlights ||
+      null;
+    const localMap = readLocalSongHighlights(song.id);
+    if (cloudMap && Object.keys(cloudMap).length > 0) {
+      return sanitizeHighlightsMap(cloudMap);
+    }
+    if (localMap && Object.keys(localMap).length > 0) {
+      return localMap;
+    }
+    return {};
+  }, [scrollSyncOwnerKey, song.id, song.lineHighlights, song.lineHighlightsByOwner]);
+
+  const [isHighlightMode, setIsHighlightMode] = useState(false);
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [selectedHighlightColor, setSelectedHighlightColor] = useState<HighlightColorKey>('yellow');
+  const [isHighlightEraser, setIsHighlightEraser] = useState(false);
+  const [lineHighlights, setLineHighlights] = useState<SongHighlightsMap>(() => resolvedInitialHighlights());
+  const [isSavingHighlights, setIsSavingHighlights] = useState(false);
+  const highlightSaveDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isHighlightModeRef = useRef(false);
+  useEffect(() => {
+    isHighlightModeRef.current = isHighlightMode;
+  }, [isHighlightMode]);
+
+  useEffect(() => {
+    setIsHighlightMode(false);
+    setShowToolsMenu(false);
+    setIsHighlightEraser(false);
+    setLineHighlights(resolvedInitialHighlights());
+    return () => {
+      if (highlightSaveDebounceRef.current) {
+        clearTimeout(highlightSaveDebounceRef.current);
+        highlightSaveDebounceRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [song.id]);
+
+  useEffect(() => {
+    if (isHighlightModeRef.current || highlightSaveDebounceRef.current) return;
+    setLineHighlights(resolvedInitialHighlights());
+  }, [resolvedInitialHighlights]);
+
+  const commitHighlightsSave = useCallback(
+    async (nextMap: SongHighlightsMap, showToastAfter = false) => {
+      const cleaned = sanitizeHighlightsMap(nextMap);
+      const isEmpty = Object.keys(cleaned).length === 0;
+      const payload = isEmpty ? null : cleaned;
+
+      writeLocalSongHighlights(song.id, payload);
+
+      if (onSaveLineHighlights && canSaveToCloud) {
+        setIsSavingHighlights(true);
+        try {
+          await onSaveLineHighlights(song.id, payload);
+        } catch (err) {
+          console.error('Erro ao salvar destaques na nuvem:', err);
+        } finally {
+          setIsSavingHighlights(false);
+        }
+      }
+
+      if (showToastAfter) {
+        setScrollSyncToast(
+          isEmpty
+            ? 'Destaques de cor removidos.'
+            : canSaveToCloud
+            ? 'Destaques salvos na nuvem!'
+            : 'Destaques salvos neste aparelho!'
+        );
+      }
+    },
+    [canSaveToCloud, onSaveLineHighlights, song.id]
+  );
+
+  const scheduleHighlightsSave = useCallback(
+    (nextMap: SongHighlightsMap) => {
+      const cleaned = sanitizeHighlightsMap(nextMap);
+      writeLocalSongHighlights(song.id, Object.keys(cleaned).length > 0 ? cleaned : null);
+      if (highlightSaveDebounceRef.current) clearTimeout(highlightSaveDebounceRef.current);
+      highlightSaveDebounceRef.current = setTimeout(() => {
+        commitHighlightsSave(cleaned, false);
+        highlightSaveDebounceRef.current = null;
+      }, 1200);
+    },
+    [commitHighlightsSave, song.id]
+  );
+
+  const chorusLineIndices = useMemo(() => findAllChorusLineIndices(displayLines), [displayLines]);
+
+  const hasAnyHighlights = useMemo(() => Object.keys(lineHighlights).length > 0, [lineHighlights]);
+
+  const handleToggleHighlightMode = useCallback(() => {
+    setIsHighlightMode((prev) => {
+      const next = !prev;
+      if (next) {
+        if (isRecordingScrollRef.current) {
+          cancelScrollRecording();
+        }
+        if (isPlayingScrollRef.current) {
+          pauseScrollPlayback();
+        }
+        setShowControls(false);
+      } else {
+        setIsHighlightEraser(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleApplyHighlightTap = useCallback(
+    (lineIdx: number, isChords: boolean, prevIsChord: boolean, nextIsLyric: boolean, isSectionHeader: boolean) => {
+      let targetIndices: number[] = [lineIdx];
+      if (isSectionHeader) {
+        targetIndices = findSectionLineIndices(displayLines, lineIdx);
+      } else if (isChords && nextIsLyric) {
+        targetIndices = [lineIdx, lineIdx + 1];
+      } else if (prevIsChord && !isLyricsOnlyMode) {
+        targetIndices = [lineIdx - 1, lineIdx];
+      }
+
+      setLineHighlights((prev) => {
+        const next: SongHighlightsMap = { ...prev };
+        if (isHighlightEraser) {
+          targetIndices.forEach((idx) => {
+            delete next[String(idx)];
+          });
+        } else {
+          const allAlreadySameColor = targetIndices.every(
+            (idx) => prev[String(idx)] === selectedHighlightColor
+          );
+          targetIndices.forEach((idx) => {
+            if (allAlreadySameColor) {
+              delete next[String(idx)];
+            } else {
+              next[String(idx)] = selectedHighlightColor;
+            }
+          });
+        }
+        scheduleHighlightsSave(next);
+        return next;
+      });
+    },
+    [displayLines, isHighlightEraser, isLyricsOnlyMode, scheduleHighlightsSave, selectedHighlightColor]
+  );
+
+  const handleHighlightAllChorus = useCallback(() => {
+    if (chorusLineIndices.length === 0) return;
+    setIsHighlightEraser(false);
+    setLineHighlights((prev) => {
+      const allSameColor = chorusLineIndices.every(
+        (idx) => prev[String(idx)] === selectedHighlightColor
+      );
+      const next: SongHighlightsMap = { ...prev };
+      chorusLineIndices.forEach((idx) => {
+        if (allSameColor) {
+          delete next[String(idx)];
+        } else {
+          next[String(idx)] = selectedHighlightColor;
+        }
+      });
+      if (highlightSaveDebounceRef.current) {
+        clearTimeout(highlightSaveDebounceRef.current);
+        highlightSaveDebounceRef.current = null;
+      }
+      commitHighlightsSave(next, false);
+      showSyncToast(
+        allSameColor
+          ? 'Destaque do refrão removido.'
+          : `Refrão destacado em ${HIGHLIGHT_COLOR_MAP[selectedHighlightColor].label}!`
+      );
+      return next;
+    });
+  }, [chorusLineIndices, commitHighlightsSave, selectedHighlightColor]);
+
+  const handleClearAllHighlights = useCallback(() => {
+    if (highlightSaveDebounceRef.current) {
+      clearTimeout(highlightSaveDebounceRef.current);
+      highlightSaveDebounceRef.current = null;
+    }
+    setLineHighlights({});
+    commitHighlightsSave({}, true);
+  }, [commitHighlightsSave]);
+
+  const handleFinishHighlightMode = useCallback(() => {
+    if (highlightSaveDebounceRef.current) {
+      clearTimeout(highlightSaveDebounceRef.current);
+      highlightSaveDebounceRef.current = null;
+    }
+    commitHighlightsSave(lineHighlights, Object.keys(lineHighlights).length > 0);
+    setIsHighlightMode(false);
+    setIsHighlightEraser(false);
+  }, [commitHighlightsSave, lineHighlights]);
 
   const savedMovementCues = useMemo<ScrollMovementCue[]>(() => {
     if (!activeScrollSync?.keyframes) return [];
@@ -2096,36 +2310,19 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
               </>
             )}
 
-            {/* Botão Sincronizar (iniciar gravação da leitura por toque) */}
-            <button
-              type="button"
-              onClick={() => {
-                if (isRecordingScroll) {
-                  saveScrollRecording();
-                } else {
-                  startScrollRecording();
-                }
-              }}
-              disabled={isSavingScrollSync}
-              className={`h-7 px-2 sm:px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-[11px] sm:text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
-                isRecordingScroll
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600'
-                  : 'bg-orange-50 hover:bg-orange-100 text-orange-700 border-orange-200'
-              }`}
-              title={isRecordingScroll ? 'Salvar gravação da rolagem' : 'Sincronizar rolagem cantando e tocando na tela'}
-            >
-              {isRecordingScroll ? (
-                <>
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{isSavingScrollSync ? 'Salvando...' : 'Salvar'}</span>
-                </>
-              ) : (
-                <>
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>Sincronizar</span>
-                </>
-              )}
-            </button>
+            {/* Botão Salvar rápido enquanto grava rolagem */}
+            {isRecordingScroll && (
+              <button
+                type="button"
+                onClick={saveScrollRecording}
+                disabled={isSavingScrollSync}
+                className="h-7 px-2 sm:px-2.5 flex items-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-[11px] sm:text-xs active:scale-95 whitespace-nowrap shrink-0 border bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600"
+                title="Salvar gravação da rolagem"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isSavingScrollSync ? 'Salvando...' : 'Salvar'}</span>
+              </button>
+            )}
 
             {/* Botão Ocultar Cifra / Somente Letra (no modo Playlist) */}
             {isPlaylistMode && onToggleHideChords && (
@@ -2144,43 +2341,24 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
               </button>
             )}
 
-            {/* Controle de Tom */}
-            {!isLyricsOnlyMode && (
-            <div className="flex items-center bg-orange-50/90 border border-orange-200/80 rounded-lg p-0.5 shadow-2xs shrink-0">
-              <button 
-                onClick={() => handleTranspose(-1)}
-                className="w-6 h-6 flex items-center justify-center hover:bg-white hover:text-orange-600 hover:shadow-2xs rounded-md text-gray-600 transition-all cursor-pointer active:scale-95"
-                title="Diminuir Tom (-1 semitom)"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              
-              <div className="px-1.5 text-center select-none flex items-center gap-1 min-w-[2.2rem]">
-                <span className="text-[8.5px] text-orange-600 font-black uppercase tracking-widest leading-none">Tom:</span>
-                <span className="text-[10px] font-black text-orange-850 leading-none">
-                  {transpose > 0 ? `+${transpose}` : transpose === 0 ? 'Orig.' : transpose}
-                </span>
-              </div>
-
-              <button 
-                onClick={() => handleTranspose(1)}
-                className="w-6 h-6 flex items-center justify-center hover:bg-white hover:text-orange-600 hover:shadow-2xs rounded-md text-gray-600 transition-all cursor-pointer active:scale-95"
-                title="Aumentar Tom (+1 semitom)"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-
-              {transpose !== 0 && (
-                <button
-                  onClick={() => handleTranspose(-transpose)}
-                  className="w-5.5 h-5.5 ml-0.5 flex items-center justify-center bg-orange-100 hover:bg-orange-200 text-orange-700 rounded-md transition-all cursor-pointer"
-                  title="Voltar ao Tom Original"
-                >
-                  <RotateCcw className="w-2.5 h-2.5" />
-                </button>
+            {/* Botão Engrenagem (expande Sincronizar, Cor e Tom) */}
+            <button
+              type="button"
+              onClick={() => setShowToolsMenu((prev) => !prev)}
+              aria-expanded={showToolsMenu}
+              aria-label="Abrir opções da cifra"
+              title="Opções da cifra (Sincronizar, Cor e Tom)"
+              className={`relative h-7 w-7 sm:w-auto sm:px-2 flex items-center justify-center gap-1 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-[11px] sm:text-xs active:scale-95 shrink-0 border ${
+                showToolsMenu
+                  ? 'bg-orange-600 text-white border-orange-600'
+                  : 'bg-orange-50 hover:bg-orange-100 text-orange-700 border-orange-200'
+              }`}
+            >
+              <Settings className={`w-3.5 h-3.5 transition-transform duration-200 ${showToolsMenu ? 'rotate-45' : ''}`} />
+              {!showToolsMenu && transpose !== 0 && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" />
               )}
-            </div>
-            )}
+            </button>
 
             {/* Botão de Tela Cheia */}
             <button
@@ -2195,6 +2373,220 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           </div>
         </div>
       )}
+
+      {/* Menu Expansível da Engrenagem: Sincronizar, Cor e Tom */}
+      <AnimatePresence>
+        {showToolsMenu && !isAppFullScreen && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16 }}
+            className="bg-orange-50/95 border-b border-orange-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-end gap-2 z-20 shadow-xs"
+          >
+            {/* Botão Sincronizar */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowToolsMenu(false);
+                if (isRecordingScroll) {
+                  saveScrollRecording();
+                } else {
+                  startScrollRecording();
+                }
+              }}
+              disabled={isSavingScrollSync}
+              className={`h-8 px-3 flex items-center gap-1.5 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
+                isRecordingScroll
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600'
+                  : 'bg-white hover:bg-orange-100 text-orange-700 border-orange-200'
+              }`}
+              title={isRecordingScroll ? 'Salvar gravação da rolagem' : 'Sincronizar rolagem cantando e tocando na tela'}
+            >
+              {isRecordingScroll ? (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSavingScrollSync ? 'Salvando...' : 'Salvar'}</span>
+                </>
+              ) : (
+                <>
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>Sincronizar</span>
+                </>
+              )}
+            </button>
+
+            {/* Botão Destacar Cor (Refrão / Trechos) */}
+            {!isRecordingScroll && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  handleToggleHighlightMode();
+                }}
+                className={`h-8 px-3 flex items-center gap-1.5 rounded-lg shadow-2xs transition-all cursor-pointer font-bold text-xs active:scale-95 whitespace-nowrap shrink-0 border ${
+                  isHighlightMode
+                    ? 'bg-amber-500 hover:bg-amber-400 text-white border-amber-500'
+                    : 'bg-white hover:bg-yellow-50 text-gray-700 border-orange-200'
+                }`}
+                title="Destacar refrão ou trecho da cifra com cor"
+              >
+                <Highlighter className="w-3.5 h-3.5" />
+                <span>Cor</span>
+                {!isHighlightMode && (
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full border shrink-0 ${HIGHLIGHT_COLOR_MAP[selectedHighlightColor].swatchClass}`}
+                  />
+                )}
+              </button>
+            )}
+
+            {/* Controle de Tom */}
+            {!isLyricsOnlyMode && (
+              <div className="flex items-center bg-white border border-orange-200 rounded-lg p-0.5 shadow-2xs shrink-0 h-8">
+                <button 
+                  type="button"
+                  onClick={() => handleTranspose(-1)}
+                  className="w-7 h-6.5 flex items-center justify-center hover:bg-orange-50 hover:text-orange-600 rounded-md text-gray-700 transition-all cursor-pointer active:scale-95"
+                  title="Diminuir Tom (-1 semitom)"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                
+                <div className="px-2 text-center select-none flex items-center gap-1 min-w-[3.2rem] justify-center">
+                  <span className="text-[9.5px] text-orange-600 font-black uppercase tracking-wider leading-none">Tom:</span>
+                  <span className="text-xs font-black text-gray-900 leading-none">
+                    {transpose > 0 ? `+${transpose}` : transpose === 0 ? 'Orig.' : transpose}
+                  </span>
+                </div>
+
+                <button 
+                  type="button"
+                  onClick={() => handleTranspose(1)}
+                  className="w-7 h-6.5 flex items-center justify-center hover:bg-orange-50 hover:text-orange-600 rounded-md text-gray-700 transition-all cursor-pointer active:scale-95"
+                  title="Aumentar Tom (+1 semitom)"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+
+                {transpose !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleTranspose(-transpose)}
+                    className="w-6.5 h-6.5 ml-0.5 flex items-center justify-center bg-orange-100 hover:bg-orange-200 text-orange-700 rounded-md transition-all cursor-pointer"
+                    title="Voltar ao Tom Original"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Barra de Cores para Destacar Refrão ou Trechos */}
+      <AnimatePresence>
+        {isHighlightMode && !isAppFullScreen && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="bg-amber-50/95 border-b border-amber-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 z-20 shadow-xs"
+          >
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <div className="flex items-center gap-1.5 text-amber-900">
+                <Highlighter className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="text-xs font-black uppercase tracking-wide whitespace-nowrap">
+                  Destacar
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {HIGHLIGHT_COLORS.map((colorOpt) => {
+                  const isActive = !isHighlightEraser && selectedHighlightColor === colorOpt.key;
+                  return (
+                    <button
+                      key={colorOpt.key}
+                      type="button"
+                      onClick={() => {
+                        setIsHighlightEraser(false);
+                        setSelectedHighlightColor(colorOpt.key);
+                      }}
+                      title={`Cor: ${colorOpt.label}`}
+                      aria-label={`Selecionar cor ${colorOpt.label}`}
+                      className={`w-7 h-7 rounded-full border-2 transition-all cursor-pointer active:scale-90 ${
+                        colorOpt.swatchClass
+                      } ${
+                        isActive
+                          ? 'ring-2 ring-offset-1 ring-gray-900 scale-110 shadow-sm'
+                          : 'opacity-80 hover:opacity-100'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsHighlightEraser((prev) => !prev)}
+                className={`h-7 px-2.5 flex items-center gap-1 rounded-lg border text-xs font-bold transition-all cursor-pointer active:scale-95 ${
+                  isHighlightEraser
+                    ? 'bg-gray-900 text-white border-gray-900'
+                    : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300'
+                }`}
+                title="Apagar destaque ao tocar em um trecho"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                <span>Apagar</span>
+              </button>
+
+              <span className="hidden lg:inline text-[11px] font-medium text-amber-800/90">
+                {isHighlightEraser
+                  ? 'Toque na linha ou título da seção para remover a cor.'
+                  : 'Toque no título (ex: [Refrão]) para pintar tudo ou em qualquer frase.'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              {chorusLineIndices.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleHighlightAllChorus}
+                  className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
+                  title="Destacar todo o refrão com a cor escolhida"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Refrão</span>
+                </button>
+              )}
+
+              {hasAnyHighlights && (
+                <button
+                  type="button"
+                  onClick={handleClearAllHighlights}
+                  className="h-7 px-2.5 flex items-center gap-1 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95"
+                  title="Remover todos os destaques de cor desta cifra"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Limpar</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleFinishHighlightMode}
+                disabled={isSavingHighlights}
+                className="h-7 px-3 flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+                title="Concluir e salvar destaques"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{isSavingHighlights ? 'Salvando...' : 'Concluir'}</span>
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Barra de Gravação da Rolagem (Modo Sincronizar por Toque) */}
       <AnimatePresence>
@@ -2466,6 +2858,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 });
 
                 const canTapPhrase = isRecordingScroll && !isRecordingPaused;
+                const canTapLine = canTapPhrase || isHighlightMode;
 
                 const getLineHighlightClass = (lineIdx: number) => {
                   const isAlertLine = isPlayingScroll && playbackCueAlert?.lineIndex === lineIdx;
@@ -2474,6 +2867,13 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   }
                   if (isAlertLine && playbackCueAlert?.phase === 'moving') {
                     return 'bg-emerald-200/90 border-l-4 border-emerald-600 rounded-md px-2 shadow-sm';
+                  }
+                  if (isRecordingScroll && markInfoByLine.has(lineIdx)) {
+                    return 'bg-amber-100/85 border-l-4 border-orange-500 rounded-md px-2';
+                  }
+                  const customColorKey = lineHighlights[String(lineIdx)];
+                  if (customColorKey && HIGHLIGHT_COLOR_MAP[customColorKey]) {
+                    return HIGHLIGHT_COLOR_MAP[customColorKey].lineClass;
                   }
                   if (markInfoByLine.has(lineIdx)) {
                     return 'bg-amber-100/85 border-l-4 border-orange-500 rounded-md px-2';
@@ -2487,18 +2887,30 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                 };
 
                 const handleLinePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-                  if (!canTapPhrase) return;
+                  if (!canTapLine) return;
                   lineTapStartRef.current = { x: e.clientX, y: e.clientY };
                 };
 
-                const handleLineTap = (e: React.MouseEvent<HTMLDivElement>, resolvedIdx: number) => {
-                  if (!canTapPhrase) return;
+                const handleLineTap = (
+                  e: React.MouseEvent<HTMLDivElement>,
+                  resolvedIdx: number,
+                  rawIdx: number,
+                  isChords: boolean,
+                  prevIsChord: boolean,
+                  nextIsLyric: boolean,
+                  isSectionHeader: boolean
+                ) => {
+                  if (!canTapLine) return;
                   const start = lineTapStartRef.current;
                   lineTapStartRef.current = null;
                   if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
                     return;
                   }
-                  handleRecordPhraseTap(resolvedIdx);
+                  if (isHighlightMode) {
+                    handleApplyHighlightTap(rawIdx, isChords, prevIsChord, nextIsLyric, isSectionHeader);
+                  } else if (canTapPhrase) {
+                    handleRecordPhraseTap(resolvedIdx);
+                  }
                 };
 
                 return displayLines.map((line, i) => {
@@ -2552,9 +2964,20 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                   const tapTargetIndex = isChords && nextIsLyric ? i + 1 : i;
                   const markInfo = markInfoByLine.get(i);
                   const highlightClass = getLineHighlightClass(i);
-                  const interactiveClass = canTapPhrase
+                  const interactiveClass = isHighlightMode
+                    ? 'cursor-pointer hover:ring-1 hover:ring-amber-400/80 rounded-md transition-colors'
+                    : canTapPhrase
                     ? 'cursor-pointer hover:bg-orange-100/70 active:bg-orange-200/75 rounded-md transition-colors'
                     : 'transition-colors duration-300';
+                  const tapTitle = isHighlightMode
+                    ? isHighlightEraser
+                      ? 'Toque para remover o destaque de cor'
+                      : isSectionHeader
+                      ? 'Toque para destacar toda esta seção'
+                      : 'Toque para destacar este trecho com a cor escolhida'
+                    : canTapPhrase
+                    ? 'Toque nesta frase para marcar e subir a rolagem'
+                    : undefined;
 
                   if (isHtml) {
                     const htmlToRender = isLyricsOnlyMode
@@ -2568,8 +2991,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                         key={i}
                         ref={attachLineRef(i)}
                         onPointerDown={handleLinePointerDown}
-                        onClick={(e) => handleLineTap(e, tapTargetIndex)}
-                        title={canTapPhrase ? 'Toque nesta frase para marcar e subir a rolagem' : undefined}
+                        onClick={(e) => handleLineTap(e, tapTargetIndex, i, isChords, prevIsChord, nextIsLyric, isSectionHeader)}
+                        title={tapTitle}
                         className={`relative flex items-center justify-between gap-3 ${
                           isLyricsOnlyMode ? 'whitespace-normal' : 'whitespace-pre'
                         } ${lineStyleClass} ${interactiveClass} ${highlightClass}`}
@@ -2594,8 +3017,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                         key={i}
                         ref={attachLineRef(i)}
                         onPointerDown={handleLinePointerDown}
-                        onClick={(e) => handleLineTap(e, tapTargetIndex)}
-                        title={canTapPhrase ? 'Toque nesta frase para marcar e subir a rolagem' : undefined}
+                        onClick={(e) => handleLineTap(e, tapTargetIndex, i, isChords, prevIsChord, nextIsLyric, isSectionHeader)}
+                        title={tapTitle}
                         className={`relative flex items-center justify-between gap-3 whitespace-normal ${lineStyleClass} ${interactiveClass} ${highlightClass}`}
                       >
                         <div className="whitespace-normal break-words flex-1 min-w-0">
@@ -2617,8 +3040,8 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
                       key={i}
                       ref={attachLineRef(i)}
                       onPointerDown={handleLinePointerDown}
-                      onClick={(e) => handleLineTap(e, tapTargetIndex)}
-                      title={canTapPhrase ? 'Toque nesta frase para marcar e subir a rolagem' : undefined}
+                      onClick={(e) => handleLineTap(e, tapTargetIndex, i, isChords, prevIsChord, nextIsLyric, isSectionHeader)}
+                      title={tapTitle}
                       className={`relative flex items-center justify-between gap-3 whitespace-pre ${lineStyleClass} ${interactiveClass} ${highlightClass}`}
                     >
                       <div className="whitespace-pre shrink-0">
@@ -5841,6 +6264,54 @@ export default function App() {
             ...prev,
             scrollSyncByOwner: nextByOwner,
             ...(isMasterAdmin || !prev.scrollSync ? { scrollSync: scrollSyncData } : {})
+          }
+        : prev
+    );
+
+    try {
+      await awaitOfflineSafe(updateDoc(doc(db, 'songs', songId), updatePayload));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `songs/${songId}`);
+    }
+  };
+
+  const handleSaveSongLineHighlights = async (songId: string, highlights: SongHighlightsMap | null) => {
+    if (userRole !== 'admin' || !db) return;
+    const targetSong = songs.find(s => s.id === songId) || viewingSong;
+    const nextByOwner: Record<string, SongHighlightsMap | null> = {
+      ...(targetSong?.lineHighlightsByOwner || {})
+    };
+    if (highlights && Object.keys(highlights).length > 0) {
+      nextByOwner[scrollSyncOwnerKey] = highlights;
+    } else {
+      delete nextByOwner[scrollSyncOwnerKey];
+    }
+
+    const updatePayload: Record<string, any> = {
+      lineHighlightsByOwner: nextByOwner,
+      updatedAt: serverTimestamp()
+    };
+    if (isMasterAdmin || !targetSong?.lineHighlights) {
+      updatePayload.lineHighlights = highlights;
+    }
+
+    setSongs(prev =>
+      prev.map(s =>
+        s.id === songId
+          ? {
+              ...s,
+              lineHighlightsByOwner: nextByOwner,
+              ...(isMasterAdmin || !s.lineHighlights ? { lineHighlights: highlights } : {})
+            }
+          : s
+      )
+    );
+    setViewingSong(prev =>
+      prev && prev.id === songId
+        ? {
+            ...prev,
+            lineHighlightsByOwner: nextByOwner,
+            ...(isMasterAdmin || !prev.lineHighlights ? { lineHighlights: highlights } : {})
           }
         : prev
     );
@@ -9529,6 +10000,7 @@ export default function App() {
             scrollSyncOwnerKey={scrollSyncOwnerKey}
             canSaveToCloud={userRole === 'admin'}
             onSaveScrollSync={handleSaveSongScrollSync}
+            onSaveLineHighlights={handleSaveSongLineHighlights}
             initialTranspose={viewMode === 'view-playlist' && selectedPlaylist ? (selectedPlaylist.transpositions?.[viewingSong.id] || 0) : 0}
             onTransposeChange={(val) => handleTransposeChange(viewingSong.id, val)}
             onPrev={currentPlaylistSongIndex > 0 && viewMode === 'view-playlist' ? () => {

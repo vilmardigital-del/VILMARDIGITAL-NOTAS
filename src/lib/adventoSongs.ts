@@ -148,5 +148,257 @@ C#m                F#
 Venha caminhar com teu povo
 A         B      E
 Nossa mãe sempre será`
+  },
+  {
+    docId: 'seed_natal_olhando_a_sagrada_familia',
+    title: 'Olhando a Sagrada Família',
+    artist: 'José Acácio Santana',
+    category: 'Entrada',
+    youtubeUrl: 'https://www.youtube.com/watch?v=-DyxqyOF3sQ',
+    content: `Tom: F
+
+[Refrão]
+F                                 Bb     F
+Olhando a Sagrada Família: Jesus, Maria e José
+Dm              Gm               C7     F
+Saibamos fazer a partilha dos gestos de amor e de fé! (2x)
+
+[1ª Estrofe]
+F                           Gm
+Maria, Mãe santa e esposa exemplar,
+C7                          F
+José, pai zeloso voltado a seu lar
+Dm                          Gm
+Jesus, Filho amado em missão de salvar,
+C7                          F
+Caminhos distintos num só caminhar
+
+[Refrão]
+F                                 Bb     F
+Olhando a Sagrada Família: Jesus, Maria e José
+Dm              Gm               C7     F
+Saibamos fazer a partilha dos gestos de amor e de fé!
+
+[2ª Estrofe]
+F                           Gm
+Maria do sim e do amor-doação,
+C7                          F
+José, operário a serviço do pão
+Dm                          Gm
+Jesus ocupado com sua missão:
+C7                          F
+Três vidas distintas num só coração
+
+[Refrão]
+F                                 Bb     F
+Olhando a Sagrada Família: Jesus, Maria e José
+Dm              Gm               C7     F
+Saibamos fazer a partilha dos gestos de amor e de fé!
+
+[3ª Estrofe]
+F                              Gm
+Se todas as mães em Maria se acharem,
+C7                             F
+E todos os pais em José se espelharem,
+Dm                             Gm
+Se todos os filhos em Cristo se olharem,
+C7                               F
+Serão mais família, quanto mais se amarem!
+
+[Refrão Final]
+F                                 Bb     F
+Olhando a Sagrada Família: Jesus, Maria e José
+Dm              Gm               C7     F
+Saibamos fazer a partilha dos gestos de amor e de fé!`
+  },
+  {
+    docId: 'seed_ofertorio_sobe_a_jerusalem',
+    title: 'Sobe a Jerusalém',
+    artist: 'Waldeci Farias / Eliana Ribeiro',
+    category: 'Ofertório',
+    youtubeUrl: 'https://www.youtube.com/watch?v=gXHhGig0dqE',
+    content: `Tom: D
+
+[1ª Estrofe]
+      D    F#7       Bm                  G     A7    D
+Sobe a Jerusalém, Virgem oferente sem igual
+     F#   F#7             Bm               E7              G   A7
+Vai apresenta ao Pai teu Menino Luz que chegou no Natal
+    D   F#7              Bm                   G     A7    D
+E junto à sua cruz, quando Deus morrer fica de pé
+     F#   F#7        Bm               Em          A7        D   A7
+Sim, Ele te salvou, mas O ofereceste por nós com toda fé
+
+[2ª Estrofe]
+      D    F#7           Bm               G     A7    D
+Nós vamos renovar este Sacrifício de Jesus
+      F#   F#7           Bm                  E7                 G   A7
+Morte e Ressurreição: vida que brotou de sua oferta na Cruz
+       D    F#7             Bm                G         A7    D
+Mãe, vem nos ensinar a fazer da vida uma oblação
+      F#   F#7             Bm               Em        A7          D
+Culto agradável a Deus é fazer oferta do próprio coração`
+  },
+  {
+    docId: 'seed_comunhao_no_presepio_pequenino',
+    title: 'No Presépio Pequenino',
+    artist: 'Pe. José Weber',
+    category: 'Comunhão',
+    youtubeUrl: 'https://www.youtube.com/watch?v=Gbj-osyLlRM',
+    content: `Tom: G
+
+[Refrão]
+  G         Am       D7          G
+No presépio pequenino, Deus é hoje nosso irmão
+            Am         D7            G    D7
+E nos dá seu corpo e sangue nesta santa comunhão!
+
+[1ª Estrofe]
+G           Am
+Para os homens que andavam nas trevas
+D7               G
+Lá do céu resplendece uma luz,
+Em          Am
+Hoje Deus visitou nossa terra
+D7             G
+E nos deu o seu Filho Jesus.
+
+[Refrão]
+  G         Am       D7          G
+No presépio pequenino, Deus é hoje nosso irmão
+            Am         D7            G    D7
+E nos dá seu corpo e sangue nesta santa comunhão!
+
+[2ª Estrofe]
+G           Am
+Duma flor germinada na terra,
+D7               G
+Fecundada por sopro de Deus,
+Em          Am
+Hoje um novo começo desponta,
+D7               G
+E se abraçam a terra e os céus.
+
+[Refrão]
+  G         Am       D7          G
+No presépio pequenino, Deus é hoje nosso irmão
+            Am         D7            G    D7
+E nos dá seu corpo e sangue nesta santa comunhão!
+
+[3ª Estrofe]
+G           Am
+Boas novas de grande alegria,
+D7               G
+Mensageiros do céu vêm cantar,
+Em          Am
+E aos pastores um anjo anuncia:
+D7               G
+"Deus nasceu em Belém de Judá".
+
+[Refrão]
+  G         Am       D7          G
+No presépio pequenino, Deus é hoje nosso irmão
+            Am         D7            G    D7
+E nos dá seu corpo e sangue nesta santa comunhão!
+
+[4ª Estrofe]
+G           Am
+Para nós nasceu hoje um menino,
+D7               G
+Do Seu povo Ele é Salvador.
+Em          Am
+Glória a Deus no mais alto dos céus,
+D7               G
+Paz aos homens aos quais tanto amou.
+
+[Refrão]
+  G         Am       D7          G
+No presépio pequenino, Deus é hoje nosso irmão
+            Am         D7            G    D7
+E nos dá seu corpo e sangue nesta santa comunhão!
+
+[5ª Estrofe]
+G           Am
+Para os pobres e fracos da terra,
+D7               G
+Em Belém nasceu hoje um irmão,
+Em          Am
+Ele humilha os soberbos e fortes
+D7               G
+E se faz dos pequenos o pão.
+
+[Refrão Final]
+  G         Am       D7          G
+No presépio pequenino, Deus é hoje nosso irmão
+            Am         D7            G
+E nos dá seu corpo e sangue nesta santa comunhão!`
+  },
+  {
+    docId: 'seed_salmo_127_felizes_os_que_temem_o_senhor',
+    title: 'Salmo 127 - Felizes os que temem o Senhor',
+    artist: 'Cristiane Viana / Henrique Souza (Canção Nova)',
+    category: 'Salmos',
+    youtubeUrl: 'https://www.youtube.com/watch?v=nO7AiWSRY58',
+    content: `Tom: G
+
+[Refrão]
+  G         G/B        C
+Felizes os que temem o Senhor
+ Am             D  G  F  C
+e trilham Seus caminhos
+  G         G/B        C
+Felizes os que temem o Senhor
+ Am             D    G
+e trilham Seus caminhos
+
+[1ª Estrofe]
+  C    D/C   Bm        Em
+Feliz és tu, se temes o Senhor
+  Am   D        G    Dm  G
+E trilhas Seus caminhos
+   C           D/C             Bm  Em
+Do trabalho de tuas mãos hás de viver
+     Am  Am/G  D
+Serás feliz, tudo irá bem.
+
+[Refrão]
+  G         G/B        C
+Felizes os que temem o Senhor
+ Am             D    G
+e trilham Seus caminhos
+
+[2ª Estrofe]
+  C        D/C        Bm       Em
+A tua esposa é uma videira bem fecunda
+  Am   D        G   Dm  G
+No coração da tua casa
+   C           D/C           Bm  Em
+Os teus filhos são rebentos de oliveira
+    Am  Am/G   D
+Ao redor de tua mesa
+
+[Refrão]
+  G         G/B        C
+Felizes os que temem o Senhor
+ Am             D    G
+e trilham Seus caminhos
+
+[3ª Estrofe]
+  C       D/C         Bm    Em
+Será assim abençoado todo homem
+  Am   D      G   Dm  G
+Que teme o Senhor
+   C          D/C           Bm      Em
+O Senhor te abençoe de Sião cada dia de tua vida
+
+[Refrão Final]
+  G         G/B        C
+Felizes os que temem o Senhor
+ Am             D  G  F  C
+e trilham Seus caminhos
+  G         G/B        C
+Felizes os que temem o Senhor
+ Am             D    G
+e trilham Seus caminhos`
   }
 ];

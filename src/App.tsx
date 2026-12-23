@@ -103,9 +103,12 @@ import {
   Eraser,
   Settings
 } from 'lucide-react';
-import { motion, AnimatePresence, useDragControls } from 'motion/react';
+import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
 import { db, auth, storage } from './lib/firebase';
 import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
+import { AutoMissaModal } from './components/AutoMissaModal';
+import { PlaylistSongReorderRow, ReorderablePlaylistEntry } from './components/PlaylistSongReorderRow';
+import { moveArrayItem } from './lib/autoMissaUtils';
 import {
   appendScrollKeyframe,
   extractScrollMovementCues,
@@ -4157,6 +4160,11 @@ export default function App() {
   const [creatingQuickPlaylist, setCreatingQuickPlaylist] = useState(false);
   const [playlistPickerFeedback, setPlaylistPickerFeedback] = useState<string | null>(null);
   const [currentPlaylistSongIndex, setCurrentPlaylistSongIndex] = useState(0);
+  const [autoMissaOpen, setAutoMissaOpen] = useState(false);
+  const [isReorderingPlaylist, setIsReorderingPlaylist] = useState(false);
+  const [reorderDraftEntries, setReorderDraftEntries] = useState<ReorderablePlaylistEntry[]>([]);
+  const [savingPlaylistOrder, setSavingPlaylistOrder] = useState(false);
+  const [editPlaylistEntries, setEditPlaylistEntries] = useState<ReorderablePlaylistEntry[]>([]);
   const [playlistLyricsOnly, setPlaylistLyricsOnly] = useState<boolean>(() => {
     try {
       return localStorage.getItem('cifras_playlist_lyrics_only') === 'true';
@@ -5311,6 +5319,102 @@ export default function App() {
       handleFirestoreError(err, OperationType.WRITE, 'playlists');
     } finally {
       setSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    setIsReorderingPlaylist(false);
+    setReorderDraftEntries([]);
+  }, [selectedPlaylist?.id, viewMode]);
+
+  useEffect(() => {
+    if (viewMode === 'edit-playlist' && editingPlaylist) {
+      const ids = Array.isArray(editingPlaylist.songIds) ? editingPlaylist.songIds : [];
+      const entries: ReorderablePlaylistEntry[] = ids
+        .map((id, idx) => {
+          const song = songs.find(s => s.id === id);
+          if (!song) return null;
+          return { uid: `${id}_${idx}`, songId: id, song };
+        })
+        .filter((e): e is ReorderablePlaylistEntry => e !== null);
+      setEditPlaylistEntries(entries);
+    }
+  }, [viewMode, editingPlaylist?.id]);
+
+  const handleCreateAutoMissaPlaylist = async (payload: {
+    title: string;
+    date: string;
+    songIds: string[];
+  }) => {
+    const newDocRef = doc(collection(db, 'playlists'));
+    const data = {
+      title: payload.title,
+      date: payload.date,
+      songIds: payload.songIds,
+      transpositions: {},
+      ownerId: userIdentifier,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await awaitOfflineSafe(setDoc(newDocRef, data));
+      const optimisticPlaylist: Playlist = {
+        id: newDocRef.id,
+        title: payload.title,
+        date: payload.date,
+        songIds: payload.songIds,
+        transpositions: {},
+        ownerId: userIdentifier,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      setSelectedPlaylist(optimisticPlaylist);
+      setActiveTab('playlists');
+      setViewMode('view-playlist');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `playlists/${newDocRef.id}`);
+      throw err;
+    }
+  };
+
+  const handleStartReorderPlaylist = () => {
+    if (!selectedPlaylist) return;
+    const entries: ReorderablePlaylistEntry[] = selectedPlaylist.songIds
+      .map((id, idx) => {
+        const song = songs.find(s => s.id === id);
+        if (!song) return null;
+        return { uid: `${id}_${idx}`, songId: id, song };
+      })
+      .filter((e): e is ReorderablePlaylistEntry => e !== null);
+    setReorderDraftEntries(entries);
+    setIsReorderingPlaylist(true);
+  };
+
+  const handleSavePlaylistOrder = async () => {
+    if (!selectedPlaylist || savingPlaylistOrder) return;
+    const canEdit =
+      userRole === 'admin' &&
+      (isMasterAdmin || selectedPlaylist.ownerId === userIdentifier || selectedPlaylist.ownerId === userId);
+    if (!canEdit) return;
+
+    const nextSongIds = reorderDraftEntries.map(e => e.songId);
+    setSavingPlaylistOrder(true);
+    try {
+      await awaitOfflineSafe(
+        updateDoc(doc(db, 'playlists', selectedPlaylist.id), {
+          songIds: nextSongIds,
+          updatedAt: serverTimestamp(),
+        })
+      );
+      setSelectedPlaylist(prev =>
+        prev && prev.id === selectedPlaylist.id ? { ...prev, songIds: nextSongIds } : prev
+      );
+      setIsReorderingPlaylist(false);
+      setReorderDraftEntries([]);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `playlists/${selectedPlaylist.id}`);
+    } finally {
+      setSavingPlaylistOrder(false);
     }
   };
 
@@ -7766,7 +7870,28 @@ export default function App() {
                 />
               </div>
 
-
+              {userRole === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => setAutoMissaOpen(true)}
+                  className="w-full bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-700 hover:to-orange-600 text-white rounded-2xl px-4 py-3.5 shadow-md shadow-orange-200/80 flex items-center justify-between gap-3 active:scale-[0.99] transition-all cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                      <Sparkles className="w-5 h-5" />
+                    </div>
+                    <div className="text-left min-w-0">
+                      <p className="text-sm sm:text-base font-extrabold leading-tight">
+                        Nova Missa
+                      </p>
+                      <p className="text-[11px] text-orange-100 font-medium truncate">
+                        Auto escala: Entrada, Ato penit., Glória, Salmo, Aleluia...
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-white/80 shrink-0" />
+                </button>
+              )}
 
               {filteredPlaylists.length > 0 ? (
                 <div className="flex flex-col gap-3">
@@ -7911,44 +8036,135 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex flex-col gap-3">
-                {playlistSongs.map((song, index) => (
-                  <button
-                    key={song.id}
-                    onClick={() => {
-                      setCurrentPlaylistSongIndex(index);
-                      setViewingSong(song);
-                    }}
-                    className="bg-white px-4 py-3 rounded-xl border border-orange-200 flex items-center gap-4 active:bg-gray-50 text-left hover:border-orange-200 transition-all min-h-[50px]"
-                  >
-                    <div className="w-8 h-8 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center font-bold text-sm">
-                      {index + 1}
-                    </div>
-                    <div className="flex-1 overflow-hidden flex items-center gap-3">
-                      <div className="text-orange-600">
-                        {getCategoryIcon(song.category, "w-4 h-4")}
+              {(() => {
+                const canReorderSelected =
+                  userRole === 'admin' &&
+                  (isMasterAdmin || selectedPlaylist.ownerId === userIdentifier || selectedPlaylist.ownerId === userId);
+                return (
+                  <>
+                    {canReorderSelected && playlistSongs.length > 0 && (
+                      <div className="mb-3 flex items-center justify-between gap-2 bg-orange-50 border border-orange-200 rounded-2xl px-3.5 py-2.5">
+                        {isReorderingPlaylist ? (
+                          <>
+                            <p className="text-xs font-bold text-orange-900 min-w-0 truncate">
+                              Arraste ou use as setas para reordenar
+                            </p>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsReorderingPlaylist(false);
+                                  setReorderDraftEntries([]);
+                                }}
+                                disabled={savingPlaylistOrder}
+                                className="px-3 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 text-xs font-bold cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleSavePlaylistOrder}
+                                disabled={savingPlaylistOrder}
+                                className="px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold flex items-center gap-1 shadow-xs disabled:opacity-50 cursor-pointer"
+                              >
+                                {savingPlaylistOrder ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Check className="w-3.5 h-3.5" />
+                                )}
+                                Salvar Ordem
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-xs font-bold text-orange-900/80 flex items-center gap-1.5 min-w-0 truncate">
+                              <ArrowUpDown className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                              {playlistSongs.length} {playlistSongs.length === 1 ? 'música' : 'músicas'} na ordem
+                            </p>
+                            <button
+                              type="button"
+                              onClick={handleStartReorderPlaylist}
+                              className="px-3 py-1.5 rounded-xl bg-white hover:bg-orange-100 border border-orange-300 text-orange-700 text-xs font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                            >
+                              <ArrowUpDown className="w-3.5 h-3.5" />
+                              Reordenar
+                            </button>
+                          </>
+                        )}
                       </div>
-                      <div className="min-w-0">
-                        <h3 className="font-bold text-gray-900 truncate text-[14px]">{song.title}</h3>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-xs text-gray-400 uppercase tracking-wider font-medium">{song.category}</p>
-                          {song.ownerId && (
-                            <span className="text-[10px] text-gray-400 font-semibold lowercase bg-gray-100 px-1.5 py-0.5 rounded">
-                              by {song.ownerId}
-                            </span>
-                          )}
-                          {selectedPlaylist.transpositions?.[song.id] !== undefined && selectedPlaylist.transpositions[song.id] !== 0 && (
-                            <span className="text-[10px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded font-bold">
-                              {selectedPlaylist.transpositions[song.id] > 0 ? `+${selectedPlaylist.transpositions[song.id]}` : selectedPlaylist.transpositions[song.id]}
-                            </span>
-                          )}
-                        </div>
+                    )}
+
+                    {isReorderingPlaylist ? (
+                      <Reorder.Group
+                        axis="y"
+                        values={reorderDraftEntries}
+                        onReorder={setReorderDraftEntries}
+                        className="flex flex-col gap-2.5"
+                      >
+                        {reorderDraftEntries.map((entry, index) => (
+                          <PlaylistSongReorderRow
+                            key={entry.uid}
+                            entry={entry}
+                            index={index}
+                            total={reorderDraftEntries.length}
+                            transposition={selectedPlaylist.transpositions?.[entry.songId]}
+                            onMoveUp={() =>
+                              setReorderDraftEntries(prev => moveArrayItem(prev, index, index - 1))
+                            }
+                            onMoveDown={() =>
+                              setReorderDraftEntries(prev => moveArrayItem(prev, index, index + 1))
+                            }
+                            onRemove={() =>
+                              setReorderDraftEntries(prev => prev.filter(e => e.uid !== entry.uid))
+                            }
+                            getCategoryIcon={getCategoryIcon}
+                          />
+                        ))}
+                      </Reorder.Group>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        {playlistSongs.map((song, index) => (
+                          <button
+                            key={`${song.id}_${index}`}
+                            onClick={() => {
+                              setCurrentPlaylistSongIndex(index);
+                              setViewingSong(song);
+                            }}
+                            className="bg-white px-4 py-3 rounded-xl border border-orange-200 flex items-center gap-4 active:bg-gray-50 text-left hover:border-orange-200 transition-all min-h-[50px]"
+                          >
+                            <div className="w-8 h-8 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center font-bold text-sm shrink-0">
+                              {index + 1}
+                            </div>
+                            <div className="flex-1 overflow-hidden flex items-center gap-3">
+                              <div className="text-orange-600">
+                                {getCategoryIcon(song.category, "w-4 h-4")}
+                              </div>
+                              <div className="min-w-0">
+                                <h3 className="font-bold text-gray-900 truncate text-[14px]">{song.title}</h3>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <p className="text-xs text-gray-400 uppercase tracking-wider font-medium">{song.category}</p>
+                                  {song.ownerId && (
+                                    <span className="text-[10px] text-gray-400 font-semibold lowercase bg-gray-100 px-1.5 py-0.5 rounded">
+                                      by {song.ownerId}
+                                    </span>
+                                  )}
+                                  {selectedPlaylist.transpositions?.[song.id] !== undefined && selectedPlaylist.transpositions[song.id] !== 0 && (
+                                    <span className="text-[10px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded font-bold">
+                                      {selectedPlaylist.transpositions[song.id] > 0 ? `+${selectedPlaylist.transpositions[song.id]}` : selectedPlaylist.transpositions[song.id]}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <ChevronRight className="w-5 h-5 text-gray-300" />
+                          </button>
+                        ))}
                       </div>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-gray-300" />
-                  </button>
-                ))}
-              </div>
+                    )}
+                  </>
+                );
+              })()}
             </motion.div>
           )}
 
@@ -7981,6 +8197,63 @@ export default function App() {
                     className="w-48 h-11 bg-white border-2 border-orange-200 rounded-xl px-4 py-2 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 outline-none transition-all text-sm"
                   />
                 </div>
+
+                {editPlaylistEntries.length > 0 && (
+                  <div className="flex flex-col gap-2 pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-sm font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
+                        <ArrowUpDown className="w-4 h-4 text-orange-600" />
+                        Ordem das Músicas ({editPlaylistEntries.length})
+                      </label>
+                    </div>
+                    <p className="text-xs text-gray-500 -mt-1">
+                      Arraste pelo ícone ou use as setas para mudar a posição antes de salvar.
+                    </p>
+                    <Reorder.Group
+                      axis="y"
+                      values={editPlaylistEntries}
+                      onReorder={(nextEntries) => {
+                        setEditPlaylistEntries(nextEntries);
+                        setEditingPlaylist(prev =>
+                          prev ? { ...prev, songIds: nextEntries.map(e => e.songId) } : prev
+                        );
+                      }}
+                      className="flex flex-col gap-2"
+                    >
+                      {editPlaylistEntries.map((entry, index) => (
+                        <PlaylistSongReorderRow
+                          key={entry.uid}
+                          entry={entry}
+                          index={index}
+                          total={editPlaylistEntries.length}
+                          transposition={editingPlaylist?.transpositions?.[entry.songId]}
+                          onMoveUp={() => {
+                            const next = moveArrayItem(editPlaylistEntries, index, index - 1);
+                            setEditPlaylistEntries(next);
+                            setEditingPlaylist(prev =>
+                              prev ? { ...prev, songIds: next.map(e => e.songId) } : prev
+                            );
+                          }}
+                          onMoveDown={() => {
+                            const next = moveArrayItem(editPlaylistEntries, index, index + 1);
+                            setEditPlaylistEntries(next);
+                            setEditingPlaylist(prev =>
+                              prev ? { ...prev, songIds: next.map(e => e.songId) } : prev
+                            );
+                          }}
+                          onRemove={() => {
+                            const next = editPlaylistEntries.filter(e => e.uid !== entry.uid);
+                            setEditPlaylistEntries(next);
+                            setEditingPlaylist(prev =>
+                              prev ? { ...prev, songIds: next.map(e => e.songId) } : prev
+                            );
+                          }}
+                          getCategoryIcon={getCategoryIcon}
+                        />
+                      ))}
+                    </Reorder.Group>
+                  </div>
+                )}
 
                 <div className="flex gap-2 pt-2 pb-6">
                   <button 
@@ -10418,6 +10691,14 @@ export default function App() {
         )}
 
       </AnimatePresence>
+
+      <AutoMissaModal
+        isOpen={autoMissaOpen}
+        onClose={() => setAutoMissaOpen(false)}
+        songs={accessibleSongs}
+        onCreatePlaylist={handleCreateAutoMissaPlaylist}
+        getCategoryIcon={getCategoryIcon}
+      />
     </div>
   );
 }

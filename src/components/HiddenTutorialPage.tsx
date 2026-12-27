@@ -511,7 +511,7 @@ export const HiddenTutorialPage: React.FC<HiddenTutorialPageProps> = ({
       case 'sincronizar':
         return [
           'Abra a cifra desejada e toque no botão Sincronizar no cabeçalho superior (disponível para perfis autorizados).',
-          'Inicie a música pelo player flutuante do YouTube (ou pelo cronômetro manual, se não houver vídeo). Caso queira, use Contar 1-4 antes de começar.',
+          'Inicie a música pelo player flutuante do YouTube (ou pelo cronômetro manual, se não houver vídeo) e comece a cantar quando preferir.',
           'Conforme a música avança, aperte Marcar Próxima Frase (ou toque diretamente sobre a frase da letra / tecla Espaço) no início de cada verso.',
           'Ao terminar todas as frases, toque em Salvar. Depois de salvo, basta tocar em qualquer lugar no meio da tela para dar Play ou Pause. Ao concluir a última frase, a leitura recomeça automaticamente do início até você pausar ou sair.',
         ];

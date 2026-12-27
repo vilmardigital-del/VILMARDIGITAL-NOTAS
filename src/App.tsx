@@ -1391,7 +1391,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     return null;
   }, [song.scrollSync, song.scrollSyncByOwner, scrollSyncOwnerKey, localSavedScrollSync]);
 
-  const [countdownStep, setCountdownStep] = useState<1 | 2 | 3 | 4 | null>(null);
   const [isRecordingScroll, setIsRecordingScroll] = useState(false);
   const [isRecordingPaused, setIsRecordingPaused] = useState(false);
   const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
@@ -1639,7 +1638,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   const recPhraseMarksRef = useRef<ScrollSyncPhraseMark[]>([]);
   const recTimerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recSettleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastRecordedCueCountRef = useRef(0);
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const lineTapStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -1693,14 +1691,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     });
   }, []);
 
-  const stopCountdown = useCallback(() => {
-    if (countdownIntervalRef.current) {
-      clearInterval(countdownIntervalRef.current);
-      countdownIntervalRef.current = null;
-    }
-    setCountdownStep(null);
-  }, []);
-
   const stopScrollPlayback = useCallback((resetOffset = false) => {
     isPlayingScrollRef.current = false;
     setIsPlayingScroll(false);
@@ -1728,7 +1718,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   }, []);
 
   const cancelScrollRecording = useCallback(() => {
-    stopCountdown();
     stopRecordingTimers();
     isRecordingScrollRef.current = false;
     recPausedRef.current = false;
@@ -1742,7 +1731,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
     setRecordingCues([]);
     setRecordingPhraseMarks([]);
     setRecordingNoOverflowHint(false);
-  }, [stopCountdown, stopRecordingTimers]);
+  }, [stopRecordingTimers]);
 
   // Reset recording & playback cleanly when changing songs or unmounting
   useEffect(() => {
@@ -1761,7 +1750,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
   }, []);
 
   const beginActualScrollRecording = useCallback(() => {
-    stopCountdown();
     stopScrollPlayback(true);
     stopRecordingTimers();
 
@@ -1795,34 +1783,12 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       const { maxScroll: currMax } = getContainerScrollInfo();
       setRecordingNoOverflowHint(currMax <= 4);
     }, 250);
-  }, [stopCountdown, stopScrollPlayback, stopRecordingTimers, updateScrollMetrics, getContainerScrollInfo]);
+  }, [stopScrollPlayback, stopRecordingTimers, updateScrollMetrics, getContainerScrollInfo]);
 
   const startScrollRecording = useCallback(() => {
-    stopCountdown();
-    stopScrollPlayback(true);
-    stopRecordingTimers();
     setShowControls(false);
-
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({ top: 0 });
-    }
-
-    let beat: 1 | 2 | 3 | 4 = 1;
-    setCountdownStep(1);
-    countdownIntervalRef.current = setInterval(() => {
-      if (beat < 4) {
-        beat = (beat + 1) as 1 | 2 | 3 | 4;
-        setCountdownStep(beat);
-      } else {
-        if (countdownIntervalRef.current) {
-          clearInterval(countdownIntervalRef.current);
-          countdownIntervalRef.current = null;
-        }
-        setCountdownStep(null);
-        beginActualScrollRecording();
-      }
-    }, 700);
-  }, [stopCountdown, stopScrollPlayback, stopRecordingTimers, beginActualScrollRecording]);
+    beginActualScrollRecording();
+  }, [beginActualScrollRecording]);
 
   const togglePauseScrollRecording = useCallback(() => {
     if (!isRecordingScrollRef.current) return;
@@ -2104,7 +2070,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       if (!activeScrollSync || activeScrollSync.keyframes.length === 0) return;
       if (isRecordingScrollRef.current) return;
 
-      stopCountdown();
       setConfirmClearSync(false);
       setShowControls(false);
       updateScrollMetrics();
@@ -2122,7 +2087,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
       setIsPlayingScroll(true);
       runPlaybackLoop(activeScrollSync, savedMovementCues);
     },
-    [activeScrollSync, applyScrollRatio, runPlaybackLoop, savedMovementCues, stopCountdown, updateScrollMetrics]
+    [activeScrollSync, applyScrollRatio, runPlaybackLoop, savedMovementCues, updateScrollMetrics]
   );
 
   const handleTogglePlayback = useCallback(() => {
@@ -2689,52 +2654,6 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
         )}
       </AnimatePresence>
 
-      {/* Contagem 1 a 4 antes de iniciar a gravação */}
-      <AnimatePresence>
-        {countdownStep !== null && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <motion.div
-              key={countdownStep}
-              initial={{ scale: 0.75, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 20 }}
-              className="bg-white rounded-3xl shadow-2xl border-2 border-orange-300 px-8 py-7 flex flex-col items-center text-center max-w-xs w-full"
-            >
-              <span className="text-[11px] font-black uppercase tracking-widest text-orange-600 mb-2">
-                Prepare-se para cantar
-              </span>
-              <div className="w-24 h-24 rounded-full bg-gradient-to-br from-orange-500 to-rose-600 text-white flex items-center justify-center text-5xl font-black shadow-lg mb-3 tabular-nums">
-                {countdownStep}
-              </div>
-              <p className="text-xs font-bold text-gray-600 mb-4">
-                A gravação da rolagem começa após o 4...
-              </p>
-              <div className="flex items-center gap-2 w-full">
-                <button
-                  type="button"
-                  onClick={stopCountdown}
-                  className="flex-1 h-9 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-bold cursor-pointer transition-colors"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={beginActualScrollRecording}
-                  className="flex-1 h-9 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-black cursor-pointer transition-colors shadow-xs"
-                >
-                  Começar Agora
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* Aviso visual discreto de movimentação durante a reprodução */}
       <AnimatePresence>
         {isPlayingScroll && playbackCueAlert && (
@@ -2785,7 +2704,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
 
       {/* Área de Conteúdo + Zonas Laterais de Troca de Cifra */}
       <div className="relative flex-1 flex flex-col min-h-0">
-        {onPrev && !isRecordingScroll && countdownStep === null && (
+        {onPrev && !isRecordingScroll && (
           <div
             role="button"
             tabIndex={0}
@@ -2805,7 +2724,7 @@ const FullScreenSong = ({ song, onClose, onPrev, onNext, initialTranspose = 0, o
           </div>
         )}
 
-        {onNext && !isRecordingScroll && countdownStep === null && (
+        {onNext && !isRecordingScroll && (
           <div
             role="button"
             tabIndex={0}

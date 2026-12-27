@@ -108,6 +108,7 @@ import { db, auth, storage } from './lib/firebase';
 import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
 import { AutoMissaModal } from './components/AutoMissaModal';
 import { PlaylistSongReorderRow, ReorderablePlaylistEntry } from './components/PlaylistSongReorderRow';
+import { ParoquiaNewsBanner } from './components/ParoquiaNewsBanner';
 import { moveArrayItem } from './lib/autoMissaUtils';
 import {
   appendScrollKeyframe,
@@ -3668,6 +3669,7 @@ export default function App() {
   const [eventSaving, setEventSaving] = useState(false);
   const [muralSongsExpanded, setMuralSongsExpanded] = useState(false);
   const [muralEventsExpanded, setMuralEventsExpanded] = useState(false);
+  const [paroquiaBannerMinimized, setParoquiaBannerMinimized] = useState(false);
 
   // Photo States (com cache off-line seguro)
   const [massaPhotos, setMassaPhotos] = useState<MassaPhoto[]>(() =>
@@ -6634,7 +6636,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 overflow-auto pb-28">
+      <main className={`flex-1 overflow-auto ${activeTab === 'songs' && viewMode === 'categories' && currentCategoryTab === null && !paroquiaBannerMinimized ? 'pb-44' : 'pb-28'}`}>
         <AnimatePresence mode="wait">
           {/* CATEGORIES TAB: Categories View */}
           {activeTab === 'songs' && viewMode === 'categories' && (
@@ -9659,6 +9661,15 @@ export default function App() {
           <div>© 2026 catoliCifras • Versão 2.4</div>
         </div>
       </main>
+
+      {/* Banner rotativo interativo de notícias da Paróquia NS da Luz (@paroquia_nsluz) */}
+      {activeTab === 'songs' && viewMode === 'categories' && currentCategoryTab === null && (
+        <ParoquiaNewsBanner
+          events={events}
+          massaPhotos={massaPhotos}
+          onMinimizedChange={setParoquiaBannerMinimized}
+        />
+      )}
 
       {/* Floating Action Buttons */}
       {viewMode === 'songs' && !editingSong && userRole === 'admin' && (

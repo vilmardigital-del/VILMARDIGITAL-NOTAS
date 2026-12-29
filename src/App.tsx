@@ -18,12 +18,6 @@ import {
   getDocs
 } from 'firebase/firestore';
 import { 
-  ref,
-  uploadBytes,
-  getDownloadURL,
-  deleteObject
-} from 'firebase/storage';
-import { 
   HandHeart,
   Heart,
   Sun,
@@ -104,8 +98,8 @@ import {
   Settings
 } from 'lucide-react';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
-import { db, auth, storage } from './lib/firebase';
-import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, InstagramPost, InstagramFeedProfile, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
+import { db, auth } from './lib/firebase';
+import { CATEGORIES, Category, Song, Playlist, AccessUser, MassaPhoto, InstagramPost, InstagramFeedProfile, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
 import { AutoMissaModal } from './components/AutoMissaModal';
 import { PlaylistSongReorderRow, ReorderablePlaylistEntry } from './components/PlaylistSongReorderRow';
 import { moveArrayItem } from './lib/autoMissaUtils';
@@ -130,7 +124,6 @@ import {
   writeLocalSongHighlights
 } from './lib/highlightUtils';
 import { getSantoDoDia, getReflexaoEspiritual } from './santos_db';
-import heic2any from 'heic2any';
 import ourLadyImg from './assets/images/our_lady_icon_1784928887101.jpg';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { HiddenTutorialPage } from './components/HiddenTutorialPage';
@@ -517,7 +510,7 @@ const Logo = ({ className = "w-10 h-10" }: { className?: string }) => (
   </div>
 );
 
-const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos, instagramPosts = [] }: { onUnlock: (role: 'admin' | 'viewer', identifier: string, id?: string, isMaster?: boolean) => void, onOpenGuide: () => void, accessUsers: AccessUser[], massaPhotos: MassaPhoto[], instagramPosts?: InstagramPost[] }) => {
+const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, instagramPosts = [] }: { onUnlock: (role: 'admin' | 'viewer', identifier: string, id?: string, isMaster?: boolean) => void, onOpenGuide: () => void, accessUsers: AccessUser[], instagramPosts?: InstagramPost[] }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(false);
@@ -3258,55 +3251,6 @@ const dataURItoBlob = (dataURI: string): Blob => {
   }
   return new Blob([ab], { type: mimeString });
 };
-
-const compressImage = (file: File, maxDimension: number = 640, quality: number = 0.45): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new window.Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let width = img.width;
-        let height = img.height;
-
-        if (width > height) {
-          if (width > maxDimension) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          }
-        } else {
-          if (height > maxDimension) {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(event.target?.result as string); // fallback to original dataUrl
-          return;
-        }
-
-        ctx.drawImage(img, 0, 0, width, height);
-        // Compress as JPEG
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        resolve(dataUrl);
-      };
-      img.onerror = (err) => {
-        reject(err);
-      };
-      img.src = event.target?.result as string;
-    };
-    reader.onerror = (err) => {
-      reject(err);
-    };
-    reader.readAsDataURL(file);
-  });
-};
-
 export default function App() {
   const isOnline = useOnlineStatus();
   const [userRole, setUserRole] = useState<'admin' | 'viewer' | null>(() => {
@@ -3631,7 +3575,6 @@ export default function App() {
   );
   const [playlists, setPlaylists] = useState<Playlist[]>(() => readOfflineCache<Playlist[]>('offline_cache_playlists', []));
   const [accessUsers, setAccessUsers] = useState<AccessUser[]>(() => readOfflineCache<AccessUser[]>('offline_cache_users', []));
-  const [events, setEvents] = useState<MuralEvent[]>(() => readOfflineCache<MuralEvent[]>('offline_cache_events', []));
 
   // Filter songs added in the last 48 hours
   const newSongsLast48h = useMemo(() => {
@@ -3664,18 +3607,11 @@ export default function App() {
     });
   }, [songs]);
 
-  // Category and Event States
+  // Category States
   const [currentCategoryTab, setCurrentCategoryTab] = useState<'missa' | 'grupo' | null>(null);
-  const [newEventName, setNewEventName] = useState('');
-  const [newEventDate, setNewEventDate] = useState('');
-  const [eventSaving, setEventSaving] = useState(false);
   const [muralSongsExpanded, setMuralSongsExpanded] = useState(false);
-  const [muralEventsExpanded, setMuralEventsExpanded] = useState(false);
 
-  // Photo States (com cache off-line seguro)
-  const [massaPhotos, setMassaPhotos] = useState<MassaPhoto[]>(() =>
-    readOfflineCache<MassaPhoto[]>('offline_cache_massa_photos', [])
-  );
+  // Carousel / Lightbox States
   const [activePhotoSlide, setActivePhotoSlide] = useState(0);
   const [lightboxPhotos, setLightboxPhotos] = useState<MassaPhoto[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -3697,42 +3633,7 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lightboxIndex, lightboxPhotos]);
-  const [newPhotoFiles, setNewPhotoFiles] = useState<File[]>([]);
-  const [newPhotoPreviews, setNewPhotoPreviews] = useState<string[]>([]);
-  const [selectedUploadDate, setSelectedUploadDate] = useState<string>(() => {
-    const today = new Date();
-    const offset = -3; // UTC-3 para Brasília
-    const localDate = new Date(today.getTime() + offset * 3600 * 1000);
-    return localDate.toISOString().split("T")[0];
-  });
-  const [newPhotoDesc, setNewPhotoDesc] = useState('');
-  const [newPhotoSaving, setNewPhotoSaving] = useState(false);
-  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
-  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const [isConvertingPhotos, setIsConvertingPhotos] = useState(false);
-
-  // Banner states
-  const [newBannerFiles, setNewBannerFiles] = useState<File[]>([]);
-  const [newBannerPreviews, setNewBannerPreviews] = useState<string[]>([]);
-  const [newBannerDesc, setNewBannerDesc] = useState('');
-  const [newBannerDate, setNewBannerDate] = useState('');
-  const [newBannerSaving, setNewBannerSaving] = useState(false);
-  const [bannerProgress, setBannerProgress] = useState<{ current: number; total: number } | null>(null);
-  const [bannerError, setBannerError] = useState<string | null>(null);
-  const [isConvertingBanners, setIsConvertingBanners] = useState(false);
-  const [photoSubMode, setPhotoSubMode] = useState<'mural' | 'banners'>('banners');
-
-  // Filter regular album photos vs login event banners
-  const albumPhotosOnly = useMemo(() => {
-    return massaPhotos.filter(photo => photo.isBanner !== true);
-  }, [massaPhotos]);
-
-  const eventBannersOnly = useMemo(() => {
-    return massaPhotos.filter(photo => photo.isBanner === true);
-  }, [massaPhotos]);
-
-  // Live Instagram feed for @paroquia_nsluz (replaces Eventos tab banners in the carousel)
+  // Live Instagram feed for @paroquia_nsluz
   const [instagramPosts, setInstagramPosts] = useState<InstagramPost[]>(() =>
     readOfflineCache<InstagramPost[]>('offline_cache_instagram_nsluz_posts', [])
   );
@@ -3853,8 +3754,8 @@ export default function App() {
   } | null>(null);
 
   // Navigation & View States
-  const [activeTab, setActiveTab] = useState<'songs' | 'playlists' | 'liturgia' | 'users' | 'events_panel' | 'photos' | 'video_aulas'>('songs');
-  const [viewMode, setViewMode] = useState<'categories' | 'songs' | 'edit-song' | 'playlist-list' | 'edit-playlist' | 'view-playlist' | 'manage-users' | 'liturgia' | 'events_panel' | 'photos' | 'video_aulas'>('categories');
+  const [activeTab, setActiveTab] = useState<'songs' | 'playlists' | 'liturgia' | 'users' | 'video_aulas'>('songs');
+  const [viewMode, setViewMode] = useState<'categories' | 'songs' | 'edit-song' | 'playlist-list' | 'edit-playlist' | 'view-playlist' | 'manage-users' | 'liturgia' | 'video_aulas'>('categories');
   
   // Liturgia States
   const [liturgiaDate, setLiturgiaDate] = useState<string>(() => {
@@ -5006,78 +4907,6 @@ export default function App() {
       clearTimeout(timeout);
     });
 
-    const eventsQuery = query(
-      collection(db, 'events')
-    );
-
-    const unsubEvents = onSnapshot(eventsQuery, (snapshot) => {
-      const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as any[];
-      // Sort in-memory safely to handle local pending timestamps and documents missing createdAt
-      const sortedDocs = [...docs].sort((a, b) => {
-        const getTime = (item: any) => {
-          if (!item.createdAt) return 0;
-          if (typeof item.createdAt.toMillis === 'function') {
-            return item.createdAt.toMillis();
-          }
-          if (item.createdAt.seconds !== undefined) {
-            return item.createdAt.seconds * 1000 + ((item.createdAt.nanoseconds || 0) / 1000000);
-          }
-          if (item.createdAt instanceof Date) {
-            return item.createdAt.getTime();
-          }
-          if (typeof item.createdAt === 'number') {
-            return item.createdAt;
-          }
-          if (typeof item.createdAt === 'string') {
-            const parsed = Date.parse(item.createdAt);
-            return isNaN(parsed) ? 0 : parsed;
-          }
-          return 0;
-        };
-        return getTime(b) - getTime(a);
-      });
-      setEvents(sortedDocs);
-      writeOfflineCache('offline_cache_events', sortedDocs);
-    }, (error) => {
-      console.error("Events listener error:", error);
-    });
-
-    const photosQuery = query(
-      collection(db, 'massa_photos')
-    );
-
-    const unsubPhotos = onSnapshot(photosQuery, (snapshot) => {
-      const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MassaPhoto[];
-      // Sort in-memory safely to handle local pending timestamps and documents missing createdAt
-      const sortedDocs = [...docs].sort((a, b) => {
-        const getTime = (photo: MassaPhoto) => {
-          if (!photo.createdAt) return 0;
-          if (typeof photo.createdAt.toMillis === 'function') {
-            return photo.createdAt.toMillis();
-          }
-          if (photo.createdAt.seconds !== undefined) {
-            return photo.createdAt.seconds * 1000 + ((photo.createdAt.nanoseconds || 0) / 1000000);
-          }
-          if (photo.createdAt instanceof Date) {
-            return photo.createdAt.getTime();
-          }
-          if (typeof photo.createdAt === 'number') {
-            return photo.createdAt;
-          }
-          if (typeof photo.createdAt === 'string') {
-            const parsed = Date.parse(photo.createdAt);
-            return isNaN(parsed) ? 0 : parsed;
-          }
-          return 0;
-        };
-        return getTime(b) - getTime(a);
-      });
-      setMassaPhotos(sortedDocs);
-      writeOfflineCache('offline_cache_massa_photos', sortedDocs.slice(0, 12));
-    }, (error) => {
-      console.error("Photos listener error:", error);
-    });
-
     const videoLessonsQuery = query(
       collection(db, 'video_lessons')
     );
@@ -5139,9 +4968,7 @@ export default function App() {
     return () => {
       unsubSongs();
       unsubPlaylists();
-      unsubEvents();
       unsubUsers();
-      unsubPhotos();
       unsubVideoLessons();
       unsubTutorialMedia();
       clearTimeout(timeout);
@@ -5472,300 +5299,6 @@ export default function App() {
       handleFirestoreError(err, OperationType.DELETE, `songs/${id}`);
     }
   };
-
-  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    
-    setIsConvertingPhotos(true);
-    setPhotoError(null);
-    const filesArray = Array.from(files);
-    
-    const processedFiles: File[] = [];
-    const processedPreviews: string[] = [];
-
-    try {
-      for (const file of filesArray) {
-        const isHEIC = 
-          file.name.toLowerCase().endsWith('.heic') || 
-          file.name.toLowerCase().endsWith('.heif') || 
-          file.type === 'image/heic' || 
-          file.type === 'image/heif';
-
-        if (isHEIC) {
-          try {
-            console.log(`Converting HEIC file to JPEG: ${file.name}`);
-            // heic2any converts HEIC/HEIF to Blob/Blob[]
-            const convertedResult = await heic2any({
-              blob: file,
-              toType: 'image/jpeg',
-              quality: 0.85
-            });
-
-            const blob = Array.isArray(convertedResult) ? convertedResult[0] : convertedResult;
-            const newName = file.name.replace(/\.[^/.]+$/, "") + ".jpg";
-            const convertedFile = new File([blob], newName, { type: "image/jpeg" });
-
-            processedFiles.push(convertedFile);
-
-            // Generate preview
-            const previewUrl = await new Promise<string>((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result as string);
-              reader.readAsDataURL(convertedFile);
-            });
-            processedPreviews.push(previewUrl);
-
-          } catch (heicErr: any) {
-            console.error("Failed to convert HEIC to JPEG, using original file:", heicErr);
-            processedFiles.push(file);
-
-            const previewUrl = await new Promise<string>((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result as string);
-              reader.readAsDataURL(file);
-            });
-            processedPreviews.push(previewUrl);
-          }
-        } else {
-          processedFiles.push(file);
-
-          const previewUrl = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result as string);
-            reader.readAsDataURL(file);
-          });
-          processedPreviews.push(previewUrl);
-        }
-      }
-
-      setNewPhotoFiles(prev => [...prev, ...processedFiles]);
-      setNewPhotoPreviews(prev => [...prev, ...processedPreviews]);
-    } catch (err: any) {
-      console.error("Error processing selected photos:", err);
-      setPhotoError("Erro ao processar/converter as fotos selecionadas.");
-    } finally {
-      setIsConvertingPhotos(false);
-      // Reset input value so same files can be re-selected if needed
-      e.target.value = '';
-    }
-  };
-
-  const handleRemovePendingPhoto = (index: number) => {
-    setNewPhotoFiles(prev => prev.filter((_, i) => i !== index));
-    setNewPhotoPreviews(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const handleCreatePhoto = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newPhotoFiles.length === 0) return;
-    setNewPhotoSaving(true);
-    setPhotoError(null);
-    setUploadProgress({ current: 0, total: newPhotoFiles.length });
-    
-    const today = new Date();
-    const offset = -3; // UTC-3 Brasília
-    const localDate = new Date(today.getTime() + offset * 3600 * 1000);
-    const dateStr = localDate.toISOString().split("T")[0];
-    const autoFormattedDate = formatPhotoDate(dateStr);
-
-    try {
-      for (let i = 0; i < newPhotoFiles.length; i++) {
-        const file = newPhotoFiles[i];
-        
-        // 1. Compress image to super-lightweight JPEG Base64 Web-ready
-        let base64Url = "";
-        try {
-          // Compress to 640px max-dimension and 0.45 quality so it saves fast and consumes very little bandwidth/space
-          base64Url = await compressImage(file, 640, 0.45);
-        } catch (compressErr) {
-          console.warn("Compression failed, using fallback reader", compressErr);
-          // Fallback to reading file normally if canvas-compressed fails
-          base64Url = await new Promise<string>((resolve, reject) => {
-            const r = new FileReader();
-            r.onload = () => resolve(r.result as string);
-            r.onerror = (errFileReader) => reject(errFileReader);
-            r.readAsDataURL(file);
-          });
-        }
-
-        // 2. Add document to Firestore directly (bypassing Firebase Storage API setup completely)
-        await awaitOfflineSafe(addDoc(collection(db, 'massa_photos'), {
-          url: base64Url,
-          date: autoFormattedDate,
-          description: newPhotoDesc.trim() || '',
-          storagePath: null,
-          createdAt: serverTimestamp(),
-          isBase64: true
-        }));
-
-        // Short timeout to let UI update and separate sequential batch saves nicely
-        await new Promise(resolve => setTimeout(resolve, 80));
-        setUploadProgress({ current: i + 1, total: newPhotoFiles.length });
-      }
-
-      setNewPhotoFiles([]);
-      setNewPhotoPreviews([]);
-      setNewPhotoDesc('');
-      setUploadProgress(null);
-    } catch (err: any) {
-      console.error("Error in handleCreatePhoto:", err);
-      setPhotoError(err?.message || String(err) || "Erro ao salvar as fotos.");
-    } finally {
-      setNewPhotoSaving(false);
-    }
-  };
-
-  const handleDeletePhoto = async (photoId: string, storagePath?: string) => {
-    try {
-      await awaitOfflineSafe(deleteDoc(doc(db, 'massa_photos', photoId)));
-      if (storagePath && storage && navigator.onLine) {
-        const fileRef = ref(storage, storagePath);
-        await deleteObject(fileRef).catch(err => {
-          console.error("Error deleting from Storage (might not exist):", err);
-        });
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `massa_photos/${photoId}`);
-    } finally {
-      setConfirmingDeleteId(null);
-    }
-  };
-
-  const handleBannerSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    
-    setIsConvertingBanners(true);
-    setBannerError(null);
-    const filesArray = Array.from(files);
-    
-    const processedFiles: File[] = [];
-    const processedPreviews: string[] = [];
-
-    try {
-      for (const file of filesArray) {
-        const isHEIC = 
-          file.name.toLowerCase().endsWith('.heic') || 
-          file.name.toLowerCase().endsWith('.heif') || 
-          file.type === 'image/heic' || 
-          file.type === 'image/heif';
-
-        if (isHEIC) {
-          try {
-            console.log(`Converting HEIC file to JPEG for banner: ${file.name}`);
-            const convertedResult = await heic2any({
-              blob: file,
-              toType: 'image/jpeg',
-              quality: 0.85
-            });
-
-            const blob = Array.isArray(convertedResult) ? convertedResult[0] : convertedResult;
-            const newName = file.name.replace(/\.[^/.]+$/, "") + ".jpg";
-            const convertedFile = new File([blob], newName, { type: "image/jpeg" });
-
-            processedFiles.push(convertedFile);
-
-            const previewUrl = await new Promise<string>((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result as string);
-              reader.readAsDataURL(convertedFile);
-            });
-            processedPreviews.push(previewUrl);
-
-          } catch (heicErr: any) {
-            console.error("Failed to convert HEIC to JPEG for banner:", heicErr);
-            processedFiles.push(file);
-
-            const previewUrl = await new Promise<string>((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result as string);
-              reader.readAsDataURL(file);
-            });
-            processedPreviews.push(previewUrl);
-          }
-        } else {
-          processedFiles.push(file);
-
-          const previewUrl = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result as string);
-            reader.readAsDataURL(file);
-          });
-          processedPreviews.push(previewUrl);
-        }
-      }
-
-      setNewBannerFiles(prev => [...prev, ...processedFiles]);
-      setNewBannerPreviews(prev => [...prev, ...processedPreviews]);
-    } catch (err: any) {
-      console.error("Error processing selected banners:", err);
-      setBannerError("Erro ao processar as imagens de banner.");
-    } finally {
-      setIsConvertingBanners(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleRemovePendingBanner = (index: number) => {
-    setNewBannerFiles(prev => prev.filter((_, i) => i !== index));
-    setNewBannerPreviews(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const handleCreateBanner = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newBannerFiles.length === 0) return;
-    setNewBannerSaving(true);
-    setBannerError(null);
-    setBannerProgress({ current: 0, total: newBannerFiles.length });
-    
-    try {
-      for (let i = 0; i < newBannerFiles.length; i++) {
-        const file = newBannerFiles[i];
-        
-        let base64Url = "";
-        try {
-          // Compress to 640px max-dimension and 0.45 quality so it saves fast and consumes very little bandwidth/space
-          base64Url = await compressImage(file, 640, 0.45);
-        } catch (compressErr) {
-          console.warn("Banner compression failed, using fallback reader", compressErr);
-          base64Url = await new Promise<string>((resolve, reject) => {
-            const r = new FileReader();
-            r.onload = () => resolve(r.result as string);
-            r.onerror = (errFileReader) => reject(errFileReader);
-            r.readAsDataURL(file);
-          });
-        }
-
-        // Add document to Firestore directly (bypassing Firebase Storage API setup completely)
-        await awaitOfflineSafe(addDoc(collection(db, 'massa_photos'), {
-          url: base64Url,
-          date: newBannerDate.trim() || 'Destaque',
-          description: newBannerDesc.trim() || '',
-          storagePath: null,
-          createdAt: serverTimestamp(),
-          isBase64: true,
-          isBanner: true
-        }));
-
-        // Short timeout to let UI update and separate sequential batch saves nicely
-        await new Promise(resolve => setTimeout(resolve, 80));
-        setBannerProgress({ current: i + 1, total: newBannerFiles.length });
-      }
-
-      setNewBannerFiles([]);
-      setNewBannerPreviews([]);
-      setNewBannerDesc('');
-      setNewBannerDate('');
-      setBannerProgress(null);
-    } catch (err: any) {
-      console.error("Error in handleCreateBanner:", err);
-      setBannerError(err?.message || String(err) || "Erro ao salvar os banners.");
-    } finally {
-      setNewBannerSaving(false);
-    }
-  };
-
   const handleDownloadPhoto = async (photoUrl: string, index: number, description?: string) => {
     try {
       const filename = description 
@@ -5948,35 +5481,6 @@ export default function App() {
       setDeletingUsersLoading(false);
     }
   };
-
-  const handleCreateEvent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newEventName.trim() || !newEventDate.trim()) return;
-    setEventSaving(true);
-    try {
-      await awaitOfflineSafe(addDoc(collection(db, 'events'), {
-        name: newEventName.trim(),
-        date: newEventDate.trim(),
-        createdAt: serverTimestamp()
-      }));
-      setNewEventName('');
-      setNewEventDate('');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'events');
-    } finally {
-      setEventSaving(false);
-    }
-  };
-
-  const handleDeleteEvent = async (eventId: string) => {
-    if (!window.confirm("Deseja realmente excluir este evento? Esta ação não pode ser desfeita.")) return;
-    try {
-      await awaitOfflineSafe(deleteDoc(doc(db, 'events', eventId)));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `events/${eventId}`);
-    }
-  };
-
   const isMasterProfile = isMasterAdmin || userIdentifier?.toLowerCase() === 'vilmardigital';
 
   const resetLessonForm = () => {
@@ -6256,7 +5760,6 @@ export default function App() {
         <OfflineIndicator />
         <PasswordView 
           accessUsers={accessUsers}
-          massaPhotos={massaPhotos}
           instagramPosts={instagramPosts}
           onOpenGuide={openHiddenGuide}
           onUnlock={async (role, identifier, id, isMaster = false) => {
@@ -6668,7 +6171,6 @@ export default function App() {
               <span className="text-[9.5px] font-black text-orange-700 uppercase tracking-wider bg-orange-100/60 px-1.5 py-0.2 rounded-md border border-orange-200/50 truncate max-w-[140px] sm:max-w-[200px]">
                 {activeTab === 'liturgia' ? 'Liturgia Diária' :
                  activeTab === 'video_aulas' ? 'Vídeo Aulas' :
-                 activeTab === 'events_panel' ? 'Painel de Eventos' :
                  viewMode === 'categories' ? (currentCategoryTab === 'missa' ? 'Cifras para Missa' : currentCategoryTab === 'grupo' ? 'Grupo de Oração' : 'Menu Principal') :
                  viewMode === 'playlist-list' ? 'Playlists' :
                  viewMode === 'songs' ? selectedCategory : 
@@ -8626,298 +8128,6 @@ export default function App() {
               </motion.div>
             );
           })()}
-
-          {/* PHOTOS GALLERY TAB */}
-          {activeTab === 'photos' && (
-            <motion.div
-              key="photos-tab"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
-              className="p-4 flex flex-col gap-5"
-            >
-              {/* Header Box */}
-              <div className="bg-orange-50/50 rounded-2xl p-4 border border-orange-100 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-black text-orange-950 uppercase tracking-widest">
-                    Mural de Banners & Slides
-                  </p>
-                  <p className="text-[10px] text-gray-400 font-bold mt-0.5 uppercase">
-                    Configure os avisos, divulgação de eventos e slides rotativos do aplicativo
-                  </p>
-                </div>
-                <button
-                  onClick={() => {
-                    setActiveTab('songs');
-                    setViewMode('categories');
-                  }}
-                  className="px-3 py-1.5 bg-white border border-orange-200 hover:border-orange-300 rounded-xl text-[10px] font-black text-orange-700 shadow-xs uppercase tracking-wider cursor-pointer"
-                >
-                  Voltar
-                </button>
-              </div>
-
-              {/* SUBMODE = BANNERS (SLIDESHOW) */}
-              {photoSubMode === 'banners' && (
-                <>
-                  {/* ADMIN FORM: Upload Novo Banner */}
-                  {isMasterAdmin && (
-                    <div className="bg-white border border-emerald-200 rounded-3xl p-5 shadow-xs">
-                      <div className="flex items-center gap-3 mb-6 pb-2.5 border-b border-emerald-100">
-                        <div className="p-2 bg-emerald-100 text-emerald-600 rounded-xl">
-                          <Image className="w-5 h-5 font-bold" />
-                        </div>
-                        <div>
-                          <h2 className="font-extrabold text-emerald-950 text-sm uppercase">Carregar Novo Banner / Slide</h2>
-                          <p className="text-[10px] text-gray-400 font-bold uppercase mt-0.5">Adicione avisos ou fotos de eventos para a tela de login</p>
-                        </div>
-                      </div>
-
-                      <form onSubmit={handleCreateBanner} className="flex flex-col gap-4">
-                        {/* Banner Selector Area */}
-                        <div>
-                          <label className="block text-[11px] font-black text-emerald-850 uppercase tracking-widest mb-1.5">
-                            Selecionar Banners (HEIC do iPhone aceito)
-                          </label>
-                          <div className="flex flex-col items-center justify-center border-2 border-dashed border-emerald-200 rounded-2xl p-6 bg-emerald-50/20 hover:border-emerald-400 transition-all cursor-pointer relative min-h-[140px]">
-                            {isConvertingBanners ? (
-                              <div className="text-center flex flex-col items-center gap-3">
-                                <div className="p-3 bg-emerald-100 text-emerald-600 rounded-full animate-spin">
-                                  <RotateCcw className="w-5 h-5" />
-                                </div>
-                                <div>
-                                  <p className="text-xs font-black text-emerald-950 uppercase tracking-wider">Otimizando imagens...</p>
-                                  <p className="text-[10px] text-gray-500 font-bold mt-1 uppercase">Convertendo HEIC para JPEG leve</p>
-                                </div>
-                              </div>
-                            ) : (
-                              <>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  multiple
-                                  required={newBannerFiles.length === 0}
-                                  onChange={handleBannerSelect}
-                                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10"
-                                />
-                                <div className="text-center flex flex-col items-center gap-2">
-                                  <div className="p-2.5 bg-emerald-100 text-emerald-600 rounded-full">
-                                    <Plus className="w-5 h-5" />
-                                  </div>
-                                  <div>
-                                    <p className="text-xs font-bold text-gray-700">Selecione banners de divulgação</p>
-                                    <p className="text-[10px] text-gray-400 font-medium">Toque ou arraste os banners juntos</p>
-                                    <p className="text-[9px] text-orange-650 font-extrabold uppercase mt-1">Dica: Medidas de 16:9 (como 1280x720) evitam barras pretas!</p>
-                                  </div>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Previews Grid list */}
-                        {newBannerPreviews.length > 0 && (
-                          <div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider">
-                                Banners selecionados ({newBannerPreviews.length})
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setNewBannerFiles([]);
-                                  setNewBannerPreviews([]);
-                                }}
-                                className="text-[10px] font-bold text-red-500 hover:underline cursor-pointer"
-                              >
-                                Limpar todos
-                              </button>
-                            </div>
-                            <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-[180px] overflow-y-auto p-1.5 bg-emerald-50/20 border border-emerald-100 rounded-2xl">
-                              {newBannerPreviews.map((preview, idx) => (
-                                <div key={idx} className="relative aspect-square rounded-lg overflow-hidden group shadow-xs">
-                                  <img src={preview} alt="Prévia" className="w-full h-full object-cover" />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemovePendingBanner(idx)}
-                                    className="absolute top-1 right-1 p-1 bg-black/60 rounded-full text-white hover:bg-red-500 transition-colors cursor-pointer"
-                                    title="Remover"
-                                  >
-                                    <X className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Tag Date Field */}
-                        <div>
-                          <label className="block text-[11px] font-black text-emerald-850 uppercase tracking-widest mb-1.5">
-                            Data, Horário de divugação ou Tag
-                          </label>
-                          <input
-                            type="text"
-                            value={newBannerDate}
-                            onChange={(e) => setNewBannerDate(e.target.value)}
-                            placeholder="Ex: SÁBADO, 14/06 - 19:30, EM BREVE, HOJE..."
-                            className="w-full bg-emerald-50/50 border border-emerald-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-zinc-900 placeholder:text-gray-400 animate-none"
-                          />
-                        </div>
-
-                        {/* Description input */}
-                        <div>
-                          <label className="block text-[11px] font-black text-emerald-850 uppercase tracking-widest mb-1.5">
-                            Chamada de Divulgação / Título curto do Banner
-                          </label>
-                          <input
-                            type="text"
-                            value={newBannerDesc}
-                            onChange={(e) => setNewBannerDesc(e.target.value)}
-                            placeholder="Ex: Cerimônia Especial de Crisma e Festa Pastoral"
-                            className="w-full bg-emerald-50/50 border border-emerald-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-zinc-900 placeholder:text-gray-400 animate-none"
-                          />
-                        </div>
-
-                        {/* Progress indicators */}
-                        {bannerProgress && (
-                          <div className="bg-emerald-50/50 border border-emerald-100 rounded-2xl p-3.5 flex flex-col gap-2 mt-1">
-                            <div className="flex items-center justify-between text-xs font-bold text-emerald-900">
-                              <span>Sincronizando banners para carrossel...</span>
-                              <span className="font-extrabold text-emerald-700">
-                                {bannerProgress.current} de {bannerProgress.total} ({Math.round((bannerProgress.current / bannerProgress.total) * 100)}%)
-                              </span>
-                            </div>
-                            <div className="w-full bg-emerald-100 rounded-full h-2 overflow-hidden shadow-inner">
-                              <div 
-                                className="bg-emerald-600 h-full rounded-full transition-all duration-300" 
-                                style={{ width: `${(bannerProgress.current / bannerProgress.total) * 100}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {bannerError && (
-                          <div className="bg-red-50 border border-red-200 text-red-750 p-4 rounded-2xl text-[11px] font-black uppercase tracking-wide flex flex-col gap-1">
-                            <span>Erro ao carregar banner:</span>
-                            <span className="text-[10px] font-bold text-gray-500 normal-case">{bannerError}</span>
-                          </div>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={newBannerSaving || newBannerFiles.length === 0}
-                          className="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl py-3 font-extrabold text-xs uppercase tracking-widest shadow-md shadow-emerald-500/20 active:scale-98 transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer mt-2"
-                        >
-                          {newBannerSaving ? (
-                            <span>Enviando banner...</span>
-                          ) : (
-                            <span>Adicionar {newBannerFiles.length > 1 ? `${newBannerFiles.length} Banners` : 'Banner'} para Carrossel</span>
-                          )}
-                        </button>
-                      </form>
-                    </div>
-                  )}
-
-                  {/* Banners Gallery list inside application */}
-                  <div className="bg-white border border-emerald-250 rounded-3xl p-5 shadow-xs">
-                    <div className="flex items-center gap-2.5 mb-5 pb-2 border-b border-emerald-100">
-                      <div className="p-1 px-2.5 bg-emerald-100 text-emerald-600 rounded-lg text-xs font-black uppercase">
-                        Banners Ativos
-                      </div>
-                      <div>
-                        <h3 className="font-extrabold text-emerald-950 text-sm uppercase font-sans">Divulgações de Eventos ({eventBannersOnly.length})</h3>
-                        <p className="text-[9px] text-gray-400 font-bold uppercase mt-0.5">Esses banners aparecem em slide rotativo na tela de login</p>
-                      </div>
-                    </div>
-
-                    {eventBannersOnly.length === 0 ? (
-                      <div className="text-center py-12 flex flex-col items-center gap-2">
-                        <Image className="w-10 h-10 text-emerald-200 animate-pulse" />
-                        <p className="text-xs text-gray-400 italic">Nenhum banner cadastrado ainda. Use o adicionador acima.</p>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                        {eventBannersOnly.map((banner, index) => (
-                          <div 
-                            key={banner.id}
-                            className="group border border-emerald-100 rounded-2xl overflow-hidden bg-neutral-950 shadow-xs relative aspect-video flex items-center justify-center cursor-pointer"
-                            onClick={() => {
-                              setLightboxPhotos(eventBannersOnly);
-                              setLightboxIndex(index);
-                            }}
-                          >
-                            {/* Blur background for consistency */}
-                            <img 
-                              src={banner.url} 
-                              alt="" 
-                              className="absolute inset-0 w-full h-full object-cover blur-md opacity-40 scale-105 select-none pointer-events-none"
-                              referrerPolicy="no-referrer"
-                            />
-                            {/* Main uncropped image */}
-                            <img 
-                              src={banner.url} 
-                              alt={banner.description || "Banner de Evento"} 
-                              className="relative w-full h-full object-contain z-10 transition-transform group-hover:scale-102 duration-350"
-                              referrerPolicy="no-referrer"
-                            />
-                            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-6 flex flex-col justify-end z-20">
-                              {banner.date && (
-                                <span className="text-[7.5px] font-black uppercase tracking-widest text-emerald-300 mb-0.5 drop-shadow-sm">
-                                  {banner.date}
-                                </span>
-                              )}
-                              <p className="text-[9px] sm:text-[10px] font-black text-white leading-tight uppercase tracking-tight truncate group-hover:whitespace-normal group-hover:overflow-visible drop-shadow-xs">
-                                {banner.description || "Sem descrição"}
-                              </p>
-                            </div>
-                            {isMasterAdmin && (
-                              <div className="absolute top-2 right-2 flex gap-1 z-10">
-                                {confirmingDeleteId === banner.id ? (
-                                  <>
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleDeletePhoto(banner.id, banner.storagePath);
-                                      }}
-                                      className="px-2 py-1.5 bg-red-650 hover:bg-red-600 text-white font-extrabold text-[10px] rounded-lg tracking-wider uppercase shadow-md cursor-pointer select-none"
-                                    >
-                                      Sim
-                                    </button>
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setConfirmingDeleteId(null);
-                                      }}
-                                      className="px-2 py-1.5 bg-zinc-850 hover:bg-zinc-700 text-white font-extrabold text-[10px] rounded-lg tracking-wider uppercase shadow-md cursor-pointer select-none"
-                                    >
-                                      Não
-                                    </button>
-                                  </>
-                                ) : (
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setConfirmingDeleteId(banner.id);
-                                    }}
-                                    className="p-1.5 bg-black/60 hover:bg-red-600 rounded-full text-white backdrop-blur-xs transition-colors cursor-pointer shadow-sm"
-                                    title="Excluir Banner"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </motion.div>
-          )}
-
           {/* VIDEO AULAS TAB (Violão e Música) */}
           {activeTab === 'video_aulas' && (() => {
             const previewYoutubeId = getYoutubeId(lessonYoutubeUrl);
@@ -9670,99 +8880,6 @@ export default function App() {
            </motion.div>
          )}
 
-
-         {false && (
-            <motion.div 
-              key="events_panel"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
-              className="p-4"
-            >
-              <div className="bg-white border border-orange-200 rounded-3xl p-5 shadow-sm max-w-lg mx-auto">
-                <div className="flex items-center gap-3 mb-6 pb-2 border-b border-orange-100">
-                  <div className="p-2 bg-orange-100 text-orange-600 rounded-xl">
-                    <Calendar className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h2 className="font-extrabold text-orange-950 text-md uppercase">Novo Evento / Atividade</h2>
-                    <p className="text-xs text-gray-400 font-bold uppercase mt-0.5">Adicionar um novo aviso ou data ao mural</p>
-                  </div>
-                </div>
-
-                <form onSubmit={handleCreateEvent} className="flex flex-col gap-4">
-                  <div>
-                    <label className="block text-[11px] font-black text-orange-850 uppercase tracking-widest mb-1.5">
-                      Nome do Evento
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newEventName}
-                      onChange={(e) => setNewEventName(e.target.value)}
-                      placeholder="Ex: Noite de Louvor e Clamor"
-                      className="w-full bg-orange-50/50 border border-orange-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500 font-medium text-zinc-900"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-black text-orange-850 uppercase tracking-widest mb-1.5">
-                      Data ou Horário do Evento
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newEventDate}
-                      onChange={(e) => setNewEventDate(e.target.value)}
-                      placeholder="Ex: Terça-feira, 03/12 às 19:30h"
-                      className="w-full bg-orange-50/50 border border-orange-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500 font-medium text-zinc-900"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={eventSaving}
-                    className="w-full bg-orange-600 hover:bg-orange-700 text-white rounded-2xl py-3 font-extrabold text-xs uppercase tracking-widest shadow-md shadow-orange-500/20 active:scale-98 transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer mt-2"
-                  >
-                    {eventSaving ? 'Salvando...' : 'Adicionar ao Mural'}
-                  </button>
-                </form>
-              </div>
-
-              {/* Listed Events */}
-              <div className="bg-white border border-orange-200 rounded-3xl p-5 shadow-sm max-w-lg mx-auto mt-6">
-                <div className="flex items-center gap-2 mb-4 pb-2 border-b border-orange-100">
-                  <h3 className="font-bold text-gray-950 text-xs uppercase tracking-widest">Eventos Ativos</h3>
-                </div>
-
-                {events.length === 0 ? (
-                  <p className="text-xs text-gray-405 italic text-center py-6">Nenhum evento agendado recentemente.</p>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    {events.map(event => (
-                      <div 
-                        key={event.id}
-                        className="flex items-center justify-between p-3.5 bg-orange-50/20 rounded-2xl border border-orange-100/60"
-                      >
-                        <div className="min-w-0 pr-2 flex-1 text-left">
-                          <p className="font-extrabold text-sm text-gray-900 tracking-tight leading-tight">{event.name}</p>
-                          <p className="text-[10px] font-bold text-orange-700 mt-1 uppercase tracking-wider">{event.date}</p>
-                        </div>
-                        <button
-                          onClick={() => handleDeleteEvent(event.id)}
-                          className="p-2 text-gray-400 hover:text-red-500 rounded-full hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          )}
-
-
         </AnimatePresence>
 
         {/* Rodapé compartilhado em outras telas */}
@@ -9830,18 +8947,6 @@ export default function App() {
           <Church className="w-4.5 h-4.5 shrink-0" />
           <span className="text-[7.5px] sm:text-[8px] font-extrabold uppercase tracking-tight leading-[1.05] text-center">Liturgia e Sugestões</span>
         </button>
-
-        <button 
-          onClick={() => {
-            setActiveTab('photos');
-            setViewMode('photos');
-          }}
-          className={`flex flex-col items-center justify-center gap-0.5 flex-1 py-0.5 transition-colors ${activeTab === 'photos' ? 'text-white' : 'text-orange-200'}`}
-        >
-          <Calendar className="w-4.5 h-4.5" />
-          <span className="text-[8px] font-extrabold uppercase tracking-tight">Eventos</span>
-        </button>
-
         <button 
           onClick={() => {
             setActiveTab('video_aulas');

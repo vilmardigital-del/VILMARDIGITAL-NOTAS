@@ -102,7 +102,9 @@ async function queryYoutubeApi(queryText: string): Promise<YoutubeSearchCandidat
   try {
     const response = await fetch(`/api/youtube-search?q=${encodeURIComponent(queryText)}`);
     if (!response.ok) return [];
-    const data = await response.json();
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) return [];
+    const data = JSON.parse(await response.text());
     if (!data?.success || !Array.isArray(data.videos)) return [];
     return data.videos;
   } catch {

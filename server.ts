@@ -600,6 +600,9 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
+    app.all("/api/*", (_req, res) => {
+      res.status(404).json({ success: false, error: "Endpoint não encontrado." });
+    });
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));

@@ -3252,6 +3252,20 @@ const dataURItoBlob = (dataURI: string): Blob => {
   }
   return new Blob([ab], { type: mimeString });
 };
+
+const safeParseJsonResponse = async <T = any>(res: Response, fallbackError: string): Promise<T> => {
+  const contentType = res.headers.get('content-type') || '';
+  const text = await res.text();
+  if (!text || (!contentType.includes('application/json') && !text.trim().startsWith('{') && !text.trim().startsWith('['))) {
+    throw new Error(fallbackError);
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(fallbackError);
+  }
+};
+
 export default function App() {
   const isOnline = useOnlineStatus();
   const [userRole, setUserRole] = useState<'admin' | 'viewer' | null>(() => {
@@ -3653,7 +3667,12 @@ export default function App() {
     try {
       const qs = forceRefresh ? '&refresh=1' : '';
       const res = await fetch(`/api/instagram-feed?username=paroquia_nsluz${qs}`);
-      const data = await res.json();
+      const data = await safeParseJsonResponse<{
+        success?: boolean;
+        error?: string;
+        posts?: InstagramPost[];
+        profile?: InstagramFeedProfile | null;
+      }>(res, 'Não foi possível carregar as publicações do Instagram neste momento.');
       if (!res.ok || !data?.success) {
         throw new Error(data?.error || 'Não foi possível carregar o Instagram agora.');
       }
@@ -3667,7 +3686,13 @@ export default function App() {
       }
     } catch (err: any) {
       console.warn('Falha ao carregar feed do Instagram @paroquia_nsluz:', err);
-      setInstagramError(err?.message || 'Não foi possível carregar o Instagram.');
+      const rawMsg = typeof err?.message === 'string' ? err.message : '';
+      const isParseError = /expected pattern|unexpected token|json|syntaxerror/i.test(rawMsg);
+      setInstagramError(
+        isParseError || !rawMsg
+          ? 'Não foi possível carregar as publicações do Instagram neste momento.'
+          : rawMsg
+      );
     } finally {
       setInstagramLoading(false);
     }
@@ -3851,7 +3876,7 @@ export default function App() {
           if (!response.ok) {
             throw new Error(`API responded with status: ${response.status}`);
           }
-          const apiData = await response.json();
+          const apiData = await safeParseJsonResponse(response, 'Resposta inválida da API de Liturgia.');
 
           // Deduzir o Tempo Litúrgico com base na comemoração ou data
           let tempoLiturgico = "Tempo Comum";
@@ -5596,14 +5621,19 @@ export default function App() {
 
     try {
       const response = await fetch(`/api/youtube-search?q=${encodeURIComponent(q)}`);
-      const data = await response.json();
+      const data = await safeParseJsonResponse<{ success?: boolean; error?: string; videos?: any[] }>(
+        response,
+        'Não foi possível localizar salmos no YouTube agora.'
+      );
       if (!response.ok || !data.success) {
         throw new Error(data.error || 'Erro ao buscar vídeos no YouTube.');
       }
       setSalmoYoutubeResults(Array.isArray(data.videos) ? data.videos : []);
       setSalmoYoutubeSearched(true);
     } catch (err: any) {
-      setSalmoYoutubeError(err?.message || 'Não foi possível localizar salmos no YouTube.');
+      const rawMsg = typeof err?.message === 'string' ? err.message : '';
+      const isParseError = /expected pattern|unexpected token|json/i.test(rawMsg);
+      setSalmoYoutubeError(isParseError || !rawMsg ? 'Não foi possível localizar salmos no YouTube agora.' : rawMsg);
       setSalmoYoutubeResults([]);
     } finally {
       setSalmoYoutubeLoading(false);
@@ -5638,7 +5668,10 @@ export default function App() {
 
     try {
       const response = await fetch(`/api/youtube-search?q=${encodeURIComponent(q)}`);
-      const data = await response.json();
+      const data = await safeParseJsonResponse<{ success?: boolean; error?: string; videos?: any[] }>(
+        response,
+        'Não foi possível localizar vídeos no YouTube agora.'
+      );
       if (!response.ok || !data.success) {
         throw new Error(data.error || 'Erro ao buscar vídeos no YouTube.');
       }
@@ -5648,7 +5681,9 @@ export default function App() {
         setLiturgiaYtError(`Nenhum vídeo encontrado no YouTube para "${label}".`);
       }
     } catch (err: any) {
-      setLiturgiaYtError(err?.message || 'Não foi possível localizar vídeos no YouTube.');
+      const rawMsg = typeof err?.message === 'string' ? err.message : '';
+      const isParseError = /expected pattern|unexpected token|json/i.test(rawMsg);
+      setLiturgiaYtError(isParseError || !rawMsg ? 'Não foi possível localizar vídeos no YouTube agora.' : rawMsg);
       setLiturgiaYtResults([]);
     } finally {
       setLiturgiaYtLoading(false);

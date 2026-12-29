@@ -101,6 +101,7 @@ import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react'
 import { db, auth } from './lib/firebase';
 import { CATEGORIES, Category, Song, Playlist, AccessUser, MassaPhoto, InstagramPost, InstagramFeedProfile, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
 import { AutoMissaModal } from './components/AutoMissaModal';
+import { MassScheduleTicker } from './components/MassScheduleTicker';
 import { PlaylistSongReorderRow, ReorderablePlaylistEntry } from './components/PlaylistSongReorderRow';
 import { moveArrayItem } from './lib/autoMissaUtils';
 import {
@@ -6184,7 +6185,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 overflow-auto pb-28">
+      <main className={`flex-1 overflow-auto ${activeTab === 'songs' && viewMode === 'categories' && currentCategoryTab === null ? 'pb-44' : 'pb-28'}`}>
         <AnimatePresence mode="wait">
           {/* CATEGORIES TAB: Categories View */}
           {activeTab === 'songs' && viewMode === 'categories' && (
@@ -8914,8 +8915,12 @@ export default function App() {
         </button>
       )}
 
-      {/* Bottom Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 bg-orange-600 rounded-none border-t border-orange-500/40 flex items-stretch justify-around px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] z-40 shadow-2xl shadow-orange-600/30">
+      {/* Fixed Footer Stack: Faixa Rotativa de Missas (Home) + Bottom Navigation */}
+      <div className="fixed bottom-0 left-0 right-0 z-40 flex flex-col">
+        {activeTab === 'songs' && viewMode === 'categories' && currentCategoryTab === null && (
+          <MassScheduleTicker />
+        )}
+        <nav className="w-full bg-orange-600 rounded-none border-t border-orange-500/40 flex items-stretch justify-around px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] shadow-2xl shadow-orange-600/30">
         <button 
           onClick={() => {
             setActiveTab('songs');
@@ -8979,6 +8984,7 @@ export default function App() {
 
 
       </nav>
+      </div>
 
       {/* Modals Cleaned Up */}
 

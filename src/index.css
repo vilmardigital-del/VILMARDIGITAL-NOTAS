@@ -106,3 +106,29 @@ html, body {
   min-height: 100vh;
 }
 
+@keyframes mass-ticker-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-mass-ticker {
+  display: flex;
+  width: max-content;
+  animation: mass-ticker-scroll 48s linear infinite;
+  will-change: transform;
+}
+
+.animate-mass-ticker-paused,
+.mass-ticker-track:hover .animate-mass-ticker {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-mass-ticker {
+    animation: none;
+  }
+}

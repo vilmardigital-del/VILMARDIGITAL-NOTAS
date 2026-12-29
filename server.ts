@@ -337,6 +337,227 @@ async function startServer() {
     }
   });
 
+  // Cache em memória para o feed público do Instagram (10 minutos)
+  const instagramFeedCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      payload: {
+        success: true;
+        profile: {
+          username: string;
+          fullName: string;
+          postsCount: number;
+          followersCount: number;
+          profilePicUrl: string;
+          profileUrl: string;
+        };
+        posts: Array<{
+          id: string;
+          shortcode: string;
+          permalink: string;
+          imageUrl: string;
+          caption: string;
+          shortCaption: string;
+          isVideo: boolean;
+          timestamp: number;
+          date: string;
+        }>;
+      };
+    }
+  >();
+
+  const isAllowedInstagramMediaUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:") return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host.endsWith(".cdninstagram.com") ||
+        host === "cdninstagram.com" ||
+        host.endsWith(".fbcdn.net") ||
+        host === "fbcdn.net"
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  // API Route - Buscar últimas publicações públicas do Instagram (@paroquia_nsluz)
+  app.get("/api/instagram-feed", async (req, res) => {
+    const rawUser =
+      typeof req.query.username === "string" && req.query.username.trim()
+        ? req.query.username.trim().replace(/^@/, "")
+        : "paroquia_nsluz";
+
+    if (!/^[a-zA-Z0-9._]{1,30}$/.test(rawUser)) {
+      return res.status(400).json({
+        success: false,
+        error: "Nome de usuário do Instagram inválido."
+      });
+    }
+
+    const username = rawUser.toLowerCase();
+    const forceRefresh = req.query.refresh === "1";
+    const cached = instagramFeedCache.get(username);
+    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+      return res.json(cached.payload);
+    }
+
+    try {
+      const embedUrl = `https://www.instagram.com/${encodeURIComponent(username)}/embed/`;
+      const response = await fetch(embedUrl, {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error(`Instagram respondeu com status ${response.status}`);
+      }
+
+      const html = await response.text();
+      const match = html.match(/"contextJSON":"((?:\\.|[^"\\])*)"/);
+      if (!match) {
+        throw new Error("Não foi possível ler as publicações do perfil.");
+      }
+
+      const parsedWrapper = JSON.parse(JSON.parse(`"${match[1]}"`));
+      const ctx = parsedWrapper?.context || parsedWrapper;
+      if (!ctx || !ctx.username) {
+        throw new Error("Perfil do Instagram indisponível.");
+      }
+
+      const profilePicRaw = typeof ctx.profile_pic_url === "string" ? ctx.profile_pic_url : "";
+      const profile = {
+        username: String(ctx.username),
+        fullName: String(ctx.full_name || `@${ctx.username}`),
+        postsCount: Number(ctx.posts_count || 0),
+        followersCount: Number(ctx.followers_count || 0),
+        profilePicUrl:
+          profilePicRaw && isAllowedInstagramMediaUrl(profilePicRaw)
+            ? `/api/instagram-image?url=${encodeURIComponent(profilePicRaw)}`
+            : "",
+        profileUrl: `https://www.instagram.com/${encodeURIComponent(ctx.username)}/`
+      };
+
+      const mediaList: any[] = Array.isArray(ctx.graphql_media) ? ctx.graphql_media : [];
+      const posts = mediaList
+        .map((entry) => {
+          const node = entry?.shortcode_media || entry;
+          if (!node || !node.shortcode) return null;
+
+          const resources: any[] = Array.isArray(node.display_resources) ? node.display_resources : [];
+          const bestResource =
+            resources.length > 0
+              ? [...resources].sort((a, b) => (b?.config_width || 0) - (a?.config_width || 0))[0]?.src
+              : null;
+          const rawImageUrl = String(bestResource || node.display_url || node.thumbnail_src || "");
+          if (!rawImageUrl || !isAllowedInstagramMediaUrl(rawImageUrl)) return null;
+
+          const captionText = String(
+            node.edge_media_to_caption?.edges?.[0]?.node?.text || ""
+          ).trim();
+          const firstLine = captionText
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find(Boolean) || "";
+          const shortCaption =
+            firstLine.length > 110 ? `${firstLine.slice(0, 107).trim()}...` : firstLine;
+
+          const ts = Number(node.taken_at_timestamp || 0);
+          let dateStr = "";
+          if (ts > 0) {
+            const d = new Date(ts * 1000);
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, "0");
+            const day = String(d.getDate()).padStart(2, "0");
+            dateStr = `${y}-${m}-${day}`;
+          }
+
+          return {
+            id: `ig_${String(node.id || node.shortcode)}`,
+            shortcode: String(node.shortcode),
+            permalink: `https://www.instagram.com/p/${encodeURIComponent(node.shortcode)}/`,
+            imageUrl: `/api/instagram-image?url=${encodeURIComponent(rawImageUrl)}`,
+            caption: captionText,
+            shortCaption,
+            isVideo: Boolean(node.is_video),
+            timestamp: ts,
+            date: dateStr
+          };
+        })
+        .filter((p): p is NonNullable<typeof p> => p !== null);
+
+      const payload = {
+        success: true as const,
+        profile,
+        posts
+      };
+
+      instagramFeedCache.set(username, {
+        expiresAt: Date.now() + 10 * 60 * 1000,
+        payload
+      });
+
+      return res.json(payload);
+    } catch (error: any) {
+      console.error("Erro ao buscar feed do Instagram:", error);
+      if (cached) {
+        return res.json(cached.payload);
+      }
+      return res.status(502).json({
+        success: false,
+        error: error?.message || "Não foi possível carregar as imagens do Instagram."
+      });
+    }
+  });
+
+  // API Route - Proxy seguro apenas para imagens do CDN oficial do Instagram
+  app.get("/api/instagram-image", async (req, res) => {
+    const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
+    if (!rawUrl || !isAllowedInstagramMediaUrl(rawUrl)) {
+      return res.status(400).send("URL de imagem inválida.");
+    }
+
+    try {
+      const upstream = await fetch(rawUrl, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "Referer": "https://www.instagram.com/"
+        }
+      });
+
+      if (!upstream.ok) {
+        return res.status(upstream.status).send("Imagem indisponível.");
+      }
+
+      const contentType = upstream.headers.get("content-type") || "";
+      if (!contentType.startsWith("image/")) {
+        return res.status(415).send("Conteúdo não é imagem.");
+      }
+
+      const contentLength = Number(upstream.headers.get("content-length") || 0);
+      if (contentLength > 8 * 1024 * 1024) {
+        return res.status(413).send("Imagem excede o limite permitido.");
+      }
+
+      const arrayBuffer = await upstream.arrayBuffer();
+      if (arrayBuffer.byteLength > 8 * 1024 * 1024) {
+        return res.status(413).send("Imagem excede o limite permitido.");
+      }
+
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      return res.send(Buffer.from(arrayBuffer));
+    } catch (error) {
+      console.error("Erro no proxy de imagem do Instagram:", error);
+      return res.status(502).send("Falha ao carregar imagem.");
+    }
+  });
+
   // Vite middleware setup
   if (process.env.NODE_ENV !== "production") {
     const isHmrDisabled = process.env.DISABLE_HMR === "true";

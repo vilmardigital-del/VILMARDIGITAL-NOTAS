@@ -110,10 +110,34 @@ export interface MassaPhoto {
   url: string;
   date: string;
   description?: string;
+  fullCaption?: string;
+  instagramUrl?: string;
+  isVideo?: boolean;
   storagePath?: string;
   createdAt: any;
   isBase64?: boolean;
   isBanner?: boolean;
+}
+
+export interface InstagramPost {
+  id: string;
+  shortcode: string;
+  permalink: string;
+  imageUrl: string;
+  caption: string;
+  shortCaption: string;
+  isVideo: boolean;
+  timestamp: number;
+  date: string;
+}
+
+export interface InstagramFeedProfile {
+  username: string;
+  fullName: string;
+  postsCount: number;
+  followersCount: number;
+  profilePicUrl: string;
+  profileUrl: string;
 }
 
 export type VideoLessonCategory =

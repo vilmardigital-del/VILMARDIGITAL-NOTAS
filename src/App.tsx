@@ -105,10 +105,9 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
 import { db, auth, storage } from './lib/firebase';
-import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
+import { CATEGORIES, Category, Song, Playlist, AccessUser, MuralEvent, MassaPhoto, InstagramPost, InstagramFeedProfile, VideoLesson, VideoLessonCategory, VIDEO_LESSON_CATEGORIES, VideoLessonLevel, VIDEO_LESSON_LEVELS, TutorialMedia, ScrollSyncData, ScrollSyncKeyframe, ScrollSyncPhraseMark, HighlightColorKey, SongHighlightsMap } from './types';
 import { AutoMissaModal } from './components/AutoMissaModal';
 import { PlaylistSongReorderRow, ReorderablePlaylistEntry } from './components/PlaylistSongReorderRow';
-import { ParoquiaNewsBanner } from './components/ParoquiaNewsBanner';
 import { moveArrayItem } from './lib/autoMissaUtils';
 import {
   appendScrollKeyframe,
@@ -518,7 +517,7 @@ const Logo = ({ className = "w-10 h-10" }: { className?: string }) => (
   </div>
 );
 
-const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onUnlock: (role: 'admin' | 'viewer', identifier: string, id?: string, isMaster?: boolean) => void, onOpenGuide: () => void, accessUsers: AccessUser[], massaPhotos: MassaPhoto[] }) => {
+const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos, instagramPosts = [] }: { onUnlock: (role: 'admin' | 'viewer', identifier: string, id?: string, isMaster?: boolean) => void, onOpenGuide: () => void, accessUsers: AccessUser[], massaPhotos: MassaPhoto[], instagramPosts?: InstagramPost[] }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(false);
@@ -548,30 +547,33 @@ const PasswordView = ({ onUnlock, onOpenGuide, accessUsers, massaPhotos }: { onU
     setRequestEmailSentNotice(true);
   };
 
-  const banners = useMemo(() => {
-    return (massaPhotos || []).filter(p => p.isBanner === true);
-  }, [massaPhotos]);
-
   const [currentSlide, setCurrentSlide] = useState(0);
 
-  // Fallback slides in case no banners are created yet
+  // Use live @paroquia_nsluz Instagram posts in the login banner carousel
   const displayBanners = useMemo(() => {
-    if (banners.length > 0) return banners;
+    if (instagramPosts && instagramPosts.length > 0) {
+      return instagramPosts.map(post => ({
+        id: post.id,
+        url: post.imageUrl,
+        description: post.shortCaption || 'Paróquia Nossa Senhora da Luz',
+        date: post.date ? `INSTAGRAM • ${post.date.split('-').reverse().join('/')}` : '@PAROQUIA_NSLUZ'
+      }));
+    }
     return [
       {
         id: 'default1',
         url: '',
-        description: 'Bem-vindo ao catoliCifras! Faça login para acesso total.',
-        date: 'EVENTOS E FOTOS'
+        description: 'Paróquia Nossa Senhora da Luz • @paroquia_nsluz',
+        date: 'INSTAGRAM DA PARÓQUIA'
       },
       {
         id: 'default2',
         url: '',
         description: 'Encontre cifras, grave áudios e crie playlists litúrgicas.',
-        date: 'RECURSOS'
+        date: 'CATOLICIFRAS'
       }
     ];
-  }, [banners]);
+  }, [instagramPosts]);
 
   // Handle active slide out of bounds
   useEffect(() => {
@@ -3669,7 +3671,6 @@ export default function App() {
   const [eventSaving, setEventSaving] = useState(false);
   const [muralSongsExpanded, setMuralSongsExpanded] = useState(false);
   const [muralEventsExpanded, setMuralEventsExpanded] = useState(false);
-  const [paroquiaBannerMinimized, setParoquiaBannerMinimized] = useState(false);
 
   // Photo States (com cache off-line seguro)
   const [massaPhotos, setMassaPhotos] = useState<MassaPhoto[]>(() =>
@@ -3731,19 +3732,63 @@ export default function App() {
     return massaPhotos.filter(photo => photo.isBanner === true);
   }, [massaPhotos]);
 
-  // Display active dynamic banners in rotating carousel instead of celebration photos
-  const slidePhotos = useMemo(() => {
-    if (eventBannersOnly.length > 0) return eventBannersOnly;
-    return [
-      {
-        id: 'default1',
-        url: '',
-        description: 'Bem-vindo ao catoliCifras!',
-        date: 'AVISOS E DIVULGAÇÕES',
-        createdAt: null
+  // Live Instagram feed for @paroquia_nsluz (replaces Eventos tab banners in the carousel)
+  const [instagramPosts, setInstagramPosts] = useState<InstagramPost[]>(() =>
+    readOfflineCache<InstagramPost[]>('offline_cache_instagram_nsluz_posts', [])
+  );
+  const [instagramProfile, setInstagramProfile] = useState<InstagramFeedProfile | null>(() =>
+    readOfflineCache<InstagramFeedProfile | null>('offline_cache_instagram_nsluz_profile', null)
+  );
+  const [instagramLoading, setInstagramLoading] = useState<boolean>(false);
+  const [instagramError, setInstagramError] = useState<string | null>(null);
+
+  const fetchInstagramFeed = useCallback(async (forceRefresh = false) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
+    setInstagramLoading(true);
+    setInstagramError(null);
+    try {
+      const qs = forceRefresh ? '&refresh=1' : '';
+      const res = await fetch(`/api/instagram-feed?username=paroquia_nsluz${qs}`);
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Não foi possível carregar o Instagram agora.');
       }
-    ];
-  }, [eventBannersOnly]);
+      const nextPosts: InstagramPost[] = Array.isArray(data.posts) ? data.posts : [];
+      const nextProfile: InstagramFeedProfile | null = data.profile || null;
+      setInstagramPosts(nextPosts);
+      setInstagramProfile(nextProfile);
+      writeOfflineCache('offline_cache_instagram_nsluz_posts', nextPosts);
+      if (nextProfile) {
+        writeOfflineCache('offline_cache_instagram_nsluz_profile', nextProfile);
+      }
+    } catch (err: any) {
+      console.warn('Falha ao carregar feed do Instagram @paroquia_nsluz:', err);
+      setInstagramError(err?.message || 'Não foi possível carregar o Instagram.');
+    } finally {
+      setInstagramLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchInstagramFeed(false);
+  }, [fetchInstagramFeed]);
+
+  // Display @paroquia_nsluz Instagram images in the rotating Home carousel
+  const slidePhotos = useMemo<MassaPhoto[]>(() => {
+    return instagramPosts.map(post => ({
+      id: post.id,
+      url: post.imageUrl,
+      date: post.date,
+      description: post.shortCaption || (post.isVideo ? 'Vídeo • @paroquia_nsluz' : '@paroquia_nsluz'),
+      fullCaption: post.caption,
+      instagramUrl: post.permalink,
+      isVideo: post.isVideo,
+      createdAt: post.timestamp,
+      isBanner: true
+    }));
+  }, [instagramPosts]);
 
   // Keep active photo list index in bounds
   useEffect(() => {
@@ -6212,6 +6257,7 @@ export default function App() {
         <PasswordView 
           accessUsers={accessUsers}
           massaPhotos={massaPhotos}
+          instagramPosts={instagramPosts}
           onOpenGuide={openHiddenGuide}
           onUnlock={async (role, identifier, id, isMaster = false) => {
             const newSession = Math.random().toString(36).substring(2) + Date.now().toString(36);
@@ -6636,7 +6682,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={`flex-1 overflow-auto ${activeTab === 'songs' && viewMode === 'categories' && currentCategoryTab === null && !paroquiaBannerMinimized ? 'pb-44' : 'pb-28'}`}>
+      <main className="flex-1 overflow-auto pb-28">
         <AnimatePresence mode="wait">
           {/* CATEGORIES TAB: Categories View */}
           {activeTab === 'songs' && viewMode === 'categories' && (
@@ -6739,17 +6785,47 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Dynamic Slide Carousel on Main Page */}
+                  {/* Dynamic Instagram Slide Carousel on Main Page (@paroquia_nsluz) */}
                   <div className="bg-white border border-orange-100 rounded-3xl p-2 sm:p-3 shadow-xs">
                     <div className="flex items-center justify-between gap-2 mb-2 px-2 pb-2 border-b border-orange-50">
-                      <div className="flex items-center gap-2">
-                        <div className="p-1.5 bg-orange-100 text-orange-600 rounded-xl">
-                          <Image className="w-4 h-4 font-bold" />
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-1.5 bg-orange-100 text-orange-600 rounded-xl shrink-0">
+                          <Instagram className="w-4 h-4 font-bold" />
                         </div>
-                        <div>
-                          <h3 className="font-extrabold text-orange-950 text-xs sm:text-sm uppercase tracking-tight leading-none">Avisos e Eventos</h3>
-                          <p className="text-[9px] text-gray-400 font-bold uppercase mt-0.5">Mural de Slide de Banners</p>
+                        <div className="min-w-0">
+                          <h3 className="font-extrabold text-orange-950 text-xs sm:text-sm uppercase tracking-tight leading-none truncate">
+                            {instagramProfile?.fullName || 'Paróquia Nossa Senhora da Luz'}
+                          </h3>
+                          <p className="text-[9px] text-gray-400 font-bold uppercase mt-0.5 truncate">
+                            @{instagramProfile?.username || 'paroquia_nsluz'} • Últimas fotos do Instagram
+                          </p>
                         </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => fetchInstagramFeed(true)}
+                          disabled={instagramLoading}
+                          className="p-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-600 transition-colors disabled:opacity-50 cursor-pointer"
+                          title="Atualizar fotos do Instagram"
+                          aria-label="Atualizar fotos do Instagram"
+                        >
+                          {instagramLoading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <a
+                          href={instagramProfile?.profileUrl || 'https://www.instagram.com/paroquia_nsluz/'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1 transition-colors"
+                          title="Abrir @paroquia_nsluz no Instagram"
+                        >
+                          <span>Abrir</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
                       </div>
                     </div>
 
@@ -6784,26 +6860,34 @@ export default function App() {
                                     <img 
                                       src={photo.url} 
                                       className="relative w-full h-full object-contain z-10 transition-transform duration-500 group-hover:scale-101" 
-                                      alt={photo.description || "Foto da Celebração"} 
+                                      alt={photo.description || "Publicação do Instagram @paroquia_nsluz"} 
                                       referrerPolicy="no-referrer"
                                     />
-                                    <div className="absolute inset-0 bg-black/15 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center z-15">
-                                      <div className="bg-orange-600/90 text-white p-2.5 rounded-full shadow-lg scale-90 group-hover:scale-100 transition-all duration-300">
-                                        <Download className="w-5 h-5 animate-pulse" />
+                                    {photo.isVideo && (
+                                      <div className="absolute top-3 left-3 z-20 bg-black/70 backdrop-blur-xs text-white px-2.5 py-1 rounded-full flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider">
+                                        <PlayCircle className="w-3.5 h-3.5 text-orange-400" />
+                                        Vídeo
                                       </div>
-                                    </div>
+                                    )}
                                   </>
                                 ) : (
                                   <div className="absolute inset-0 bg-gradient-to-br from-orange-500 via-amber-500 to-yellow-500 flex flex-col justify-center items-center p-6 text-center select-none">
-                                    <Music className="w-14 h-14 text-white/90 animate-pulse mb-3" />
-                                    <span className="text-white/80 text-[10px] font-bold tracking-wider uppercase">catoliCifras</span>
+                                    <Instagram className="w-14 h-14 text-white/90 animate-pulse mb-3" />
+                                    <span className="text-white/90 text-[10px] font-bold tracking-wider uppercase">@paroquia_nsluz</span>
                                   </div>
                                 )}
-                                {photo.description && (
-                                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-4 pt-10 flex flex-col justify-end z-20">
-                                    <p className="font-extrabold text-xs sm:text-sm text-white leading-tight uppercase tracking-tight max-w-[90%] drop-shadow-xs">
-                                      {photo.description}
-                                    </p>
+                                {(photo.description || photo.date) && (
+                                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-4 pt-10 flex flex-col justify-end z-20">
+                                    {photo.date && (
+                                      <span className="text-[9px] font-black text-orange-300 uppercase tracking-widest mb-0.5">
+                                        {formatPhotoDate(photo.date)} • @paroquia_nsluz
+                                      </span>
+                                    )}
+                                    {photo.description && (
+                                      <p className="font-extrabold text-xs sm:text-sm text-white leading-tight line-clamp-2 max-w-[85%] drop-shadow-xs">
+                                        {photo.description}
+                                      </p>
+                                    )}
                                   </div>
                                 )}
                               </motion.div>
@@ -6819,7 +6903,7 @@ export default function App() {
                                 e.stopPropagation();
                                 setActivePhotoSlide((prev) => (prev - 1 + slidePhotos.length) % slidePhotos.length);
                               }}
-                              className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 bg-black/45 hover:bg-orange-600 rounded-full text-white backdrop-blur-xs transition-colors cursor-pointer z-10"
+                              className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 bg-black/45 hover:bg-orange-600 rounded-full text-white backdrop-blur-xs transition-colors cursor-pointer z-20"
                               aria-label="Foto anterior"
                             >
                               <ChevronLeft className="w-4 h-4" />
@@ -6829,8 +6913,8 @@ export default function App() {
                                 e.stopPropagation();
                                 setActivePhotoSlide((prev) => (prev + 1) % slidePhotos.length);
                               }}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 bg-black/45 hover:bg-orange-600 rounded-full text-white backdrop-blur-xs transition-colors cursor-pointer z-10"
-                              aria-label="Proxima foto"
+                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 bg-black/45 hover:bg-orange-600 rounded-full text-white backdrop-blur-xs transition-colors cursor-pointer z-20"
+                              aria-label="Próxima foto"
                             >
                               <ChevronRight className="w-4 h-4" />
                             </button>
@@ -6839,7 +6923,7 @@ export default function App() {
 
                         {/* Indicators dots */}
                         {slidePhotos.length > 1 && (
-                          <div className="absolute bottom-3 right-4 flex gap-1 z-10">
+                          <div className="absolute bottom-3 right-4 flex gap-1 z-20">
                             {slidePhotos.map((_, i) => (
                               <button
                                 key={i}
@@ -6856,10 +6940,35 @@ export default function App() {
                           </div>
                         )}
                       </div>
+                    ) : instagramLoading ? (
+                      <div className="text-center py-12 flex flex-col items-center gap-2.5 bg-orange-50/40 border border-orange-100 rounded-2xl">
+                        <Loader2 className="w-7 h-7 text-orange-600 animate-spin" />
+                        <p className="text-xs text-orange-900 font-bold">Buscando últimas fotos de @paroquia_nsluz...</p>
+                      </div>
                     ) : (
-                      <div className="text-center py-8 flex flex-col items-center gap-2 bg-orange-50/10 border border-dashed border-orange-200 rounded-2xl">
-                        <Image className="w-8 h-8 text-orange-250 animate-pulse" />
-                        <p className="text-[11px] text-gray-400 font-bold uppercase tracking-wider italic">Nenhum momento registrado nos últimos 4 dias.</p>
+                      <div className="text-center py-8 px-4 flex flex-col items-center gap-2.5 bg-orange-50/20 border border-dashed border-orange-200 rounded-2xl">
+                        <Instagram className="w-8 h-8 text-orange-400" />
+                        <p className="text-xs text-gray-600 font-bold">
+                          {instagramError || 'Nenhuma publicação carregada do Instagram ainda.'}
+                        </p>
+                        <div className="flex items-center gap-2 flex-wrap justify-center">
+                          <button
+                            type="button"
+                            onClick={() => fetchInstagramFeed(true)}
+                            className="px-3.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold cursor-pointer transition-colors"
+                          >
+                            Tentar novamente
+                          </button>
+                          <a
+                            href="https://www.instagram.com/paroquia_nsluz/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3.5 py-1.5 rounded-xl bg-white border border-orange-200 text-orange-700 text-xs font-extrabold flex items-center gap-1"
+                          >
+                            Abrir @paroquia_nsluz
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -9662,15 +9771,6 @@ export default function App() {
         </div>
       </main>
 
-      {/* Banner rotativo interativo de notícias da Paróquia NS da Luz (@paroquia_nsluz) */}
-      {activeTab === 'songs' && viewMode === 'categories' && currentCategoryTab === null && (
-        <ParoquiaNewsBanner
-          events={events}
-          massaPhotos={massaPhotos}
-          onMinimizedChange={setParoquiaBannerMinimized}
-        />
-      )}
-
       {/* Floating Action Buttons */}
       {viewMode === 'songs' && !editingSong && userRole === 'admin' && (
         <button 
@@ -10303,28 +10403,49 @@ export default function App() {
               )}
             </div>
 
-            {/* Description Card & Download Bar at the Bottom */}
+            {/* Description Card & Action Bar at the Bottom */}
             <div className="w-full max-w-2xl bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col gap-3 text-center sm:text-left sm:flex-row sm:items-center sm:justify-between mb-2 z-10 backdrop-blur-md" onClick={e => e.stopPropagation()}>
-              <div className="flex-1">
-                <p className="text-[10px] text-orange-400 font-extrabold uppercase tracking-widest leading-none mb-1">
-                  Momento Registrado
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] text-orange-400 font-extrabold uppercase tracking-widest leading-none mb-1 flex items-center justify-center sm:justify-start gap-1">
+                  {lightboxPhotos[lightboxIndex].instagramUrl ? (
+                    <>
+                      <Instagram className="w-3 h-3" />
+                      Instagram • @paroquia_nsluz
+                    </>
+                  ) : (
+                    'Momento Registrado'
+                  )}
                 </p>
-                <p className="text-sm font-bold text-white tracking-wide uppercase">
-                  {lightboxPhotos[lightboxIndex].description || "Momento da Celebração"}
+                <p className={`text-sm font-bold text-white tracking-wide ${lightboxPhotos[lightboxIndex].instagramUrl ? 'line-clamp-4 whitespace-pre-line text-xs sm:text-sm font-semibold' : 'uppercase'}`}>
+                  {lightboxPhotos[lightboxIndex].fullCaption || lightboxPhotos[lightboxIndex].description || "Momento da Celebração"}
                 </p>
                 {lightboxPhotos[lightboxIndex].date && (
                   <p className="text-[10.5px] text-gray-400 font-semibold mt-1">
-                    Celebração de: <span className="text-orange-100 font-bold">{formatPhotoDate(lightboxPhotos[lightboxIndex].date)}</span>
+                    {lightboxPhotos[lightboxIndex].instagramUrl ? 'Publicado em: ' : 'Celebração de: '}
+                    <span className="text-orange-100 font-bold">{formatPhotoDate(lightboxPhotos[lightboxIndex].date)}</span>
                   </p>
                 )}
               </div>
-              <button
-                onClick={() => handleDownloadPhoto(lightboxPhotos[lightboxIndex].url, lightboxIndex, lightboxPhotos[lightboxIndex].description)}
-                className="w-full sm:w-auto py-2.5 px-5 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-505 hover:to-orange-400 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 shadow-md transition-transform hover:scale-102 active:scale-98 cursor-pointer border border-orange-400/20"
-              >
-                <Download className="w-4 h-4 animate-bounce" />
-                Baixar Alta Resolução
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2 shrink-0 w-full sm:w-auto">
+                {lightboxPhotos[lightboxIndex].instagramUrl && (
+                  <a
+                    href={lightboxPhotos[lightboxIndex].instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full sm:w-auto py-2.5 px-4 bg-white/10 hover:bg-white/20 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 transition-colors border border-white/20"
+                  >
+                    <Instagram className="w-4 h-4 text-orange-300" />
+                    Ver no Instagram
+                  </a>
+                )}
+                <button
+                  onClick={() => handleDownloadPhoto(lightboxPhotos[lightboxIndex].url, lightboxIndex, lightboxPhotos[lightboxIndex].description)}
+                  className="w-full sm:w-auto py-2.5 px-5 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-505 hover:to-orange-400 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 shadow-md transition-transform hover:scale-102 active:scale-98 cursor-pointer border border-orange-400/20"
+                >
+                  <Download className="w-4 h-4" />
+                  Baixar Foto
+                </button>
+              </div>
             </div>
           </motion.div>
         )}
